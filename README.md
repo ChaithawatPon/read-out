@@ -7,31 +7,41 @@ and nothing leaves your computer.
 Features: Play, Pause/Resume, Stop, speed slider (0.8 to 2.0), voice menu, sentence highlight that follows the audio,
 and a right-click "Read selection aloud" menu item. Thai pages are read with the system Thai voice (chrome.tts).
 
-## Install
+## How to use
 
-Requirements: Node.js and npm, Chrome (or a Chromium browser with extension support), and internet access once,
+![How to use read-out, in eight steps](docs/how-to-use.svg)
+
+You need Node.js with npm, Chrome (or a Chromium browser with extension support), and internet access once
 for the setup download (about 400 MB of model files, measured on disk).
 
-```sh
-npm install --ignore-scripts   # installs kokoro-js; --ignore-scripts skips any install hooks
-scripts/setup.sh               # copies the Kokoro library and WASM into vendor/, downloads the model and five voices into models/
-```
+1. Get the code:
 
-Then load the extension:
+   ```sh
+   git clone https://github.com/ChaithawatPon/read-out
+   cd read-out
+   ```
 
-1. Open `chrome://extensions`.
-2. Turn on **Developer mode**.
-3. Click **Load unpacked** and choose this folder.
+2. Set it up once. The first command installs kokoro-js (`--ignore-scripts` skips any install hooks); the second
+   copies the library into `vendor/` and downloads the model and five voices into `models/`:
+
+   ```sh
+   npm install --ignore-scripts
+   scripts/setup.sh
+   ```
+
+3. Type `chrome://extensions` in Chrome's address bar.
+4. Turn on **Developer mode** (top right).
+5. Click **Load unpacked** (top left).
+6. Choose the `read-out` folder.
+7. Click the puzzle icon in the toolbar, then the pin next to **Read Aloud**.
+8. Open or refresh a page, click the purple speech bubble, choose a **Voice** and press **Play**.
+   The first load takes a while.
+
+Play reads the selection if there is one, otherwise the page's main article text. You can also select text,
+right-click and choose **Read selection aloud**.
 
 `vendor/` and `models/` are generated and git-ignored. Run `scripts/setup.sh` again after a fresh clone.
 Without them, the extension does not speak English.
-
-## Using it
-
-1. Open a page. Optionally select some text.
-2. Click the toolbar icon, choose a **Voice**, then press **Play**.
-
-Play reads the selection if there is one, otherwise the page's main article text.
 An older version's Gemini key, if one was saved, is removed when the extension updates.
 
 ## Privacy
