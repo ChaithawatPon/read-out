@@ -9,7 +9,7 @@ Items marked **unverified** were not confirmed from a file in this repo.
 | @huggingface/transformers | Pulled in by kokoro-js | 3.8.1 | Apache-2.0 | `node_modules/@huggingface/transformers/package.json` |
 | onnxruntime-web | ONNX WASM runtime, copied to `vendor/ort-wasm-simd-threaded.jsep.{mjs,wasm}` | 1.22.0-dev.20250409-89f8206ba4 | MIT | `node_modules/onnxruntime-web/package.json` |
 | phonemizer | Text to phoneme step used by kokoro-js | 1.2.1 | Apache-2.0 (package) | `node_modules/phonemizer/package.json` |
-| Kokoro-82M-v1.0-ONNX (model and five voices in `models/`) | Offline voice model | Hugging Face `onnx-community/Kokoro-82M-v1.0-ONNX` | **unverified**: believed Apache-2.0 (the upstream hexgrad/Kokoro-82M model card). No licence file is in `models/`. Check the model card on Hugging Face before publishing. | Not in node_modules |
+| Kokoro-82M-v1.0-ONNX (model and five voices in `models/`) | Offline voice model | Hugging Face `onnx-community/Kokoro-82M-v1.0-ONNX` | Apache-2.0, per the Hugging Face model card metadata of `onnx-community/Kokoro-82M-v1.0-ONNX` and `hexgrad/Kokoro-82M` (checked 2026-12-23). | Hugging Face API |
 | espeak-ng (inside phonemizer) | Phonemes for the offline voice | not separately bundled | **GPL-3.0-or-later (upstream espeak-ng project); see note below** | `node_modules/phonemizer/dist/phonemizer.js` loads `espeakng.worker.data`; `espeakng` is in the file names |
 
 ## espeak-ng GPL question (open)
