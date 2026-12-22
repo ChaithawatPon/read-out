@@ -40,7 +40,7 @@ const CSS = `
 /* Brush pass: the wobble filter (defined in BRUSH_FILTER, same shadow root) touches border pseudo-elements only. */
 .panel { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; box-sizing: border-box; width: 320px;
   max-width: calc(100vw - 32px); max-height: 380px; display: flex; flex-direction: column; background: #fff; color: #1c1d21;
-  --ink: #1f2430; --hl: #fde047; --accent: #2563eb;
+  --ink: #1f2430; --hl: #fde047; --accent: #7c3aed;
   border-radius: 14px; isolation: isolate; font: 14px/1.5 -apple-system, system-ui, sans-serif; }
 .panel::before { content: ""; position: absolute; inset: -2px; border: 2.5px solid var(--ink); border-radius: inherit;
   filter: url(#ra-brush); pointer-events: none; }
@@ -54,7 +54,7 @@ button { position: relative; isolation: isolate; font: inherit; color: inherit; 
   padding: 6px 10px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 button::before { content: ""; position: absolute; inset: -2px; border: 2px solid var(--ink); border-radius: inherit;
   filter: url(#ra-brush); pointer-events: none; }
-button:focus-visible { outline: 2px solid var(--focus, #2563eb); outline-offset: 2px; }
+button:focus-visible { outline: 2px solid var(--focus, #7c3aed); outline-offset: 2px; }
 button:disabled { opacity: .45; cursor: default; }
 .x { font-size: 18px; padding: 2px 4px; }
 .bar { height: 3px; background: #eceef2; }
@@ -74,7 +74,7 @@ footer { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid #ece
 .err { background: #fdecec; border-radius: 8px; padding: 10px; color: #7a1d1d; }
 @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
 @media (prefers-color-scheme: dark) {
-  .panel { background: #1f2126; color: #eee; --ink: #eceef3; --hl: #6d5d00; --focus: #8ab4ff; }
+  .panel { background: #1f2126; color: #eee; --ink: #eceef3; --hl: #6d5d00; --focus: #c4b5fd; }
   .sub { color: #aaa; } .bar { background: #33363d; }
   .read { color: #8a8e97; }
   .err { background: #4a2323; color: #ffd9d9; } footer { border-color: #33363d; }
