@@ -372,7 +372,7 @@ test("popup has one Voice menu of the five Kokoro voices and saves the pick", as
   const voice = popup.byId.voice;
   assert.deepEqual(voice.options.map((o) => o.textContent), ["Heart", "Bella", "Nicole", "Emma (British)", "Michael"]);
   assert.equal(voice.value, "af_heart");
-  assert.match(readFileSync(abs("popup.html"), "utf8"), /<select id="engine">\s*<option value="offline">Free \(offline\)<\/option>\s*<\/select>/, "the Engine field has one choice");
+  assert.doesNotMatch(readFileSync(abs("popup.html"), "utf8"), /id="engine"/, "no Engine field: there is only the offline voice");
 
   voice.value = "am_michael";
   voice.dispatch("change");
