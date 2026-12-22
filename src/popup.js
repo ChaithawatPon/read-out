@@ -40,8 +40,9 @@ function saveSettings() {
 }
 
 // chrome.tts lists the voices it will actually use; speechSynthesis may name them differently.
-function ttsVoices() {
-  return filterVoices(chrome.tts.getVoices().map((v) => ({ name: v.voiceName, lang: v.lang })));
+async function ttsVoices() {
+  const all = await chrome.tts.getVoices();
+  return filterVoices(all.map((v) => ({ name: v.voiceName, lang: v.lang })));
 }
 
 // One dropdown per language: a Thai page needs a Thai voice and an English page an English one.
@@ -89,7 +90,7 @@ async function init() {
   const stored = await chrome.storage.sync.get("settings");
   settings = normalizeSettings(stored.settings);
   showRate();
-  fillVoices(ttsVoices());
+  fillVoices(await ttsVoices());
   render();
   chrome.runtime.sendMessage({ type: "status" }).then(showState, () => {});
 }

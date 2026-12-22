@@ -167,7 +167,7 @@ function makeChrome(env) {
       },
       pause() { env.calls.push("pause"); },
       resume() { env.calls.push("resume"); },
-      getVoices: () => env.voices,
+      getVoices: async () => env.voices, // real MV3 chrome.tts returns a promise
     },
   };
   function runContent(tabId) {
