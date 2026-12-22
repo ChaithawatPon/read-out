@@ -81,3 +81,12 @@ test("the voice list is the 30 official Gemini voices, default Kore", () => {
   assert.equal(voiceLabel({ name: "Puck", style: "Upbeat" }), "Puck - Upbeat");
   assert.equal(new Set(GEMINI_VOICES.map((v) => v.name)).size, 30, "no duplicate names");
 });
+
+import { progressText, GENERATING } from "../src/popup-state.js";
+
+test("progress shows Generating audio until the first audio, then the measured ms", () => {
+  assert.equal(progressText({ index: 0, total: 3 }, "playing"), GENERATING);
+  assert.equal(progressText({ index: 0, total: 3, ttfaMs: 842 }, "playing"), "Reading 1 of 3 · first audio 842 ms");
+  assert.equal(progressText({ index: 1, total: 3, ttfaMs: 842 }, "paused"), "Paused 2 of 3 · first audio 842 ms");
+  assert.equal(progressText({ index: 0, total: 0 }, "idle"), "");
+});

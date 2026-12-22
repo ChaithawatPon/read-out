@@ -108,6 +108,7 @@ function makePopup() {
 
 // ---------- fake chrome: messages, storage, offscreen document, fetch and audio ----------
 const liveAudio = []; // every fake <audio>; afterEach pauses them so no timer leaks into the next test
+const liveSources = []; // every fake Web Audio source; afterEach stops them the same way
 const waitFor = async (fn, ms = 3000) => {
   const t0 = Date.now();
   while (!fn()) {
@@ -144,6 +145,49 @@ function makeAudio(env) {
   };
 }
 
+// Fake Web Audio: each streamed sentence plays for env.duration ms, then its last source ends like a real one.
+function makeAudioContext(env) {
+  return class FakeAudioContext {
+    constructor() { this.state = "running"; this.t0 = Date.now(); this.destination = {}; }
+    get currentTime() { return (Date.now() - this.t0) / 1000; } // a real clock, like the audio device
+    suspend() { this.state = "suspended"; }
+    resume() { this.state = "running"; }
+    createBuffer(ch, length, rate) { return { length, duration: length / rate, getChannelData: () => new Float32Array(length) }; }
+    createBufferSource() {
+      const src = {
+        buffer: null, playbackRate: { value: 1 }, onended: null, timer: null,
+        connect() {},
+        start() {
+          env.playCount++; // counted at start, like the <audio> fake
+          env.rates.push(this.playbackRate.value);
+          this.timer = setTimeout(() => {
+            this.timer = null;
+            env.heard.push(highlightText());
+            this.onended?.();
+          }, env.duration);
+        },
+        stop() { clearTimeout(this.timer); this.timer = null; this.onended = null; },
+      };
+      env.sources.push(src);
+      liveSources.push(src);
+      return src;
+    }
+  };
+}
+
+// One streamed SSE delta per request, as the real Interactions API sends it (audio/l16, 24 kHz).
+function sseBody() {
+  const pcm = Buffer.alloc(240).toString("base64"); // 120 samples
+  const sse = `data: ${JSON.stringify({ event_type: "step.delta", delta: { type: "audio", data: pcm } })}\n\n`;
+  return new ReadableStream({
+    async pull(controller) {
+      await new Promise((r) => setTimeout(r, 5));
+      controller.enqueue(new TextEncoder().encode(sse));
+      controller.close();
+    },
+  });
+}
+
 function makeFetch(env) {
   return async (url, init) => {
     env.requests.push({ url, headers: init.headers, body: JSON.parse(init.body) });
@@ -154,7 +198,8 @@ function makeFetch(env) {
         reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
       });
     });
-    return { ok: true, status: 200, json: async () => ({ steps: [{ type: "model_output", content: [{ type: "audio", data: "UklGRg==", mime_type: "audio/wav" }] }] }) };
+    if (env.streamFail) return { ok: true, status: 200, json: async () => ({ steps: [{ type: "model_output", content: [{ type: "audio", data: "UklGRg==", mime_type: "audio/wav" }] }] }) };
+    return { ok: true, status: 200, body: sseBody(), json: async () => ({ steps: [{ type: "model_output", content: [{ type: "audio", data: "UklGRg==", mime_type: "audio/wav" }] }] }) };
   };
 }
 
@@ -244,6 +289,7 @@ async function boot(env) {
   globalThis.chrome = chrome;
   globalThis.fetch = makeFetch(env);
   globalThis.Audio = makeAudio(env);
+  globalThis.AudioContext = makeAudioContext(env);
   globalThis.NodeFilter = { SHOW_TEXT: 4 };
   globalThis.Node = { TEXT_NODE: 3, ELEMENT_NODE: 1 };
   globalThis.CSS = { highlights: new Map() };
@@ -266,7 +312,7 @@ async function openPopup(env) {
 }
 function newEnv(pageDoc) {
   const env = {
-    registering: null, menus: [], requests: [], heard: [], rates: [], playCount: 0,
+    registering: null, menus: [], requests: [], heard: [], rates: [], playCount: 0, sources: [],
     duration: 15, offscreenOpen: false,
     sync: {}, local: { geminiApiKey: "test-key-123" }, session: {}, failInject: null,
     activeTab: { id: 7, url: "https://example.test/" },
@@ -283,6 +329,8 @@ beforeEach(() => { SCROLLS.length = 0; globalThis.CSS = { highlights: new Map() 
 afterEach(async () => {
   for (const a of liveAudio) a.pause();
   liveAudio.length = 0;
+  for (const src of liveSources) src.stop();
+  liveSources.length = 0;
   await settle();
 });
 
@@ -354,7 +402,7 @@ test("no API key: the popup says so and nothing is requested", async () => {
 
 test("reopened popup asks for the current state and shows Pause and Stop", async () => {
   const env = newEnv(makePage(el("p", {}, "Hello there friend. Bye now.")));
-  env.duration = 400;
+  env.duration = 4000; // long enough that the popup reopens while sentence 1 is still playing; afterEach stops it
   await boot(env);
   const first = await openPopup(env);
   click(first, "play");
@@ -364,7 +412,8 @@ test("reopened popup asks for the current state and shows Pause and Stop", async
   await waitFor(() => reopened.byId.pause.disabled === false);
   assert.equal(reopened.byId.play.disabled, true);
   assert.equal(reopened.byId.stop.disabled, false);
-  assert.match(reopened.byId.status.textContent, /Reading 1 of 2/);
+  await waitFor(() => /Reading 1 of 2/.test(reopened.byId.status.textContent));
+  assert.match(reopened.byId.status.textContent, /^Reading 1 of 2 · first audio \d+ ms$/);
 });
 
 test("popup has one Voice menu of the 30 Gemini voices and saves the pick", async () => {
@@ -473,4 +522,29 @@ test("manifest is valid for MV3: offscreen audio, Gemini host only, no chrome.tt
 
 test("popup tells the user page text goes to Google", () => {
   assert.match(readFileSync(abs("popup.html"), "utf8"), /Page text is sent to Google/);
+});
+
+test("stream error: that sentence falls back to the whole file and the page still reads to the end", async () => {
+  const page = makePage(el("p", {}, "First sentence here. Second one there."));
+  const env = newEnv(page);
+  env.duration = 15;
+  env.streamFail = true;
+  await boot(env);
+  const popup = await openPopup(env);
+  click(popup, "play");
+  await waitFor(() => env.heard.length === 2 && popup.byId.play.disabled === false);
+  assert.deepEqual(env.heard, ["First sentence here.", "Second one there."]);
+  assert.ok(env.requests.length >= 2, "streamed request, then whole-file request per sentence");
+});
+
+test("Play shows Generating audio... at once, before any audio", async () => {
+  const page = makePage(el("p", {}, "One sentence only."));
+  const env = newEnv(page);
+  env.duration = 200;
+  await boot(env);
+  const popup = await openPopup(env);
+  click(popup, "play");
+  assert.equal(popup.byId.status.textContent, "Generating audio...");
+  await waitFor(() => popup.byId.stop.disabled === false || popup.byId.play.disabled === false);
+  popup.byId.stop && click(popup, "stop");
 });

@@ -40,3 +40,13 @@ export function uiStatus(playerStatus) {
   if (["stopped", "finished", "done", "idle", "error"].includes(playerStatus)) return "idle";
   return "playing";
 }
+
+// Status line while reading. Before the first audio arrives it says so; after, it shows the measured
+// time to first audio in ms so the owner can read the real number.
+export const GENERATING = "Generating audio...";
+export function progressText(msg, status) {
+  if (status === "idle" || !(msg.total > 0)) return "";
+  const where = `${status === "paused" ? "Paused" : "Reading"} ${msg.index + 1} of ${msg.total}`;
+  if (msg.ttfaMs == null) return status === "paused" ? where : GENERATING;
+  return `${where} · first audio ${msg.ttfaMs} ms`;
+}

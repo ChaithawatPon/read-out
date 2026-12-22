@@ -71,3 +71,66 @@ export function toPlayableUrl({ mime, data }) {
   for (const b of wav) bin += String.fromCharCode(b);
   return `data:audio/wav;base64,${btoa(bin)}`;
 }
+
+// Streaming: the Interactions API with stream: true sends SSE "data:" lines of JSON; audio arrives in
+// step.delta events as base64 headerless 16-bit LE PCM at 24 kHz (docs: aistudio.google.com/docs/speech-generation).
+// onAudio(bytes) gets each decoded piece in order. A response without a readable body throws code "stream"
+// so the caller can fall back to the whole-file path.
+export async function streamSpeech({ text, voice, apiKey, signal, onAudio, fetchImpl = globalThis.fetch }) {
+  let res;
+  try {
+    res = await fetchImpl(ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        model: TTS_MODEL,
+        input: [{ type: "user_input", content: [{ type: "text", text }] }],
+        response_format: { type: "audio", mime_type: "audio/l16", sample_rate: 24000 },
+        generation_config: { speech_config: [{ voice }] },
+        stream: true,
+      }),
+      signal,
+    });
+  } catch (err) {
+    if (err?.name === "AbortError") throw err;
+    throw new SpeechError("offline", MESSAGES.offline);
+  }
+  if (res.status === 429) throw new SpeechError("quota", MESSAGES.quota);
+  if (res.status === 401 || res.status === 403) throw new SpeechError("badKey", MESSAGES.badKey);
+  if (!res.ok) throw new SpeechError("failed", `${MESSAGES.failed} (HTTP ${res.status})`);
+  if (!res.body?.getReader) throw new SpeechError("stream", "Gemini did not stream the speech.");
+
+  let sent = 0;
+  const handle = (line) => {
+    if (!line.startsWith("data:")) return;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === "[DONE]") return;
+    let ev;
+    try { ev = JSON.parse(payload); } catch { throw new SpeechError("stream", "Gemini sent a broken stream."); }
+    if (ev.event_type === "error") throw new SpeechError("failed", MESSAGES.failed);
+    if (ev.event_type === "step.delta" && ev.delta?.type === "audio" && ev.delta.data) {
+      const bytes = Uint8Array.from(atob(ev.delta.data), (c) => c.charCodeAt(0));
+      sent += bytes.length;
+      onAudio(bytes);
+    }
+  };
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (signal?.aborted) { reader.cancel().catch(() => {}); throw Object.assign(new Error("aborted"), { name: "AbortError" }); }
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      handle(line);
+    }
+  }
+  buf += decoder.decode();
+  if (buf.trim()) handle(buf.trim());
+  if (!sent) throw new SpeechError("failed", MESSAGES.failed);
+}

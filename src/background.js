@@ -2,8 +2,9 @@
 // Speech: Gemini TTS, fetched here, played by the offscreen document (service workers cannot play audio).
 import { chunk } from "./chunk.js";
 import { createPlayer } from "./player.js";
+import { toBase64 } from "./pcm-queue.js";
 import { normalizeSettings } from "./popup-state.js";
-import { requestSpeech, toPlayableUrl, SpeechError, MESSAGES } from "./gemini.js";
+import { requestSpeech, streamSpeech, toPlayableUrl, SpeechError, MESSAGES } from "./gemini.js";
 
 const MENU_ID = "read-selection";
 const KEY_NAME = "geminiApiKey"; // chrome.storage.local only: never synced
@@ -14,7 +15,9 @@ let paused = false;
 let seq = 0;
 let creatingOffscreen = null;
 const controllers = new Set(); // in-flight Gemini requests; stop aborts them
-const prefetched = new Map(); // "voice\ntext" -> promise of a playable URL (at most one ahead)
+const prefetched = new Map(); // "voice\ntext" -> open stream of the next sentence (at most one ahead)
+let playStart = 0; // when Play was pressed; time-to-first-audio is measured from here
+let firstAudioMs = null;
 const keyOf = (text, voice) => `${voice}\n${text}`;
 
 async function getApiKey() {
@@ -65,30 +68,72 @@ async function clearHighlight() {
   if (tabId != null) sendToContent(tabId, { type: "clear" });
 }
 
+// One sentence's stream: audio pieces go to `sink` once attached, else wait in `parts` (prefetch).
+function openStream(text, voice) {
+  const ctl = new AbortController();
+  controllers.add(ctl);
+  const s = { parts: [], sink: null, done: null };
+  s.attach = (fn) => { for (const p of s.parts) fn(p); s.parts = []; s.sink = fn; };
+  s.done = getApiKey()
+    .then((apiKey) => {
+      if (!apiKey) throw new SpeechError("noKey", MESSAGES.noKey);
+      return streamSpeech({
+        text, voice, apiKey, signal: ctl.signal,
+        onAudio: (bytes) => (s.sink ? s.sink(bytes) : s.parts.push(bytes)),
+      });
+    })
+    .finally(() => controllers.delete(ctl));
+  return s;
+}
+
+// Serial outbox for audio pieces, so they reach the offscreen document in order.
+let outbox = Promise.resolve();
+const post = (msg) => { outbox = outbox.then(() => toOffscreen(msg, { create: true })); return outbox; };
+
+// Streaming first. A stream error that is not a key, quota or abort problem falls back to the whole file.
 const tts = {
   speak(text, { item, voice, rate, onEnd, onError }) {
     const id = ++seq;
     current = { id, item, onEnd, onError };
     const key = keyOf(text, voice);
-    const ready = prefetched.get(key) ?? fetchSpeech(text, voice);
+    const s = prefetched.get(key) ?? openStream(text, voice);
     prefetched.delete(key);
-    ready
-      .then((src) => {
-        if (current?.id !== id) return;
-        return toOffscreen({ type: "speak", src, rate, play: !paused }, { create: true });
-      })
-      .catch((err) => {
-        if (current?.id !== id || err?.name === "AbortError") return;
-        current = null;
-        onError(err instanceof SpeechError ? err.message : String(err?.message || err));
-      });
+    const live = () => current?.id === id;
+    // Everything for this sentence goes through the outbox in order: begin, then the pieces, then the end.
+    const begun = post({ type: "pcm-begin", rate, play: !paused });
+    begun.then(() => {
+      if (live()) s.attach((bytes) => post({ type: "pcm", data: toBase64(bytes) }));
+    });
+    s.done.then(
+      () => begun.then(() => { if (live()) post({ type: "pcm-end" }); }),
+      async (err) => {
+        await begun;
+        if (!live() || err?.name === "AbortError") return;
+        if (["noKey", "badKey", "quota"].includes(err?.code)) {
+          current = null;
+          onError(err.message);
+          return;
+        }
+        // Stream failed: drop what was streamed for this sentence and play the whole file instead.
+        try {
+          await post({ type: "pcm-cancel" });
+          const src = await fetchSpeech(text, voice);
+          if (!live()) return;
+          await post({ type: "speak", src, rate, play: !paused });
+        } catch (fallbackErr) {
+          if (!live() || fallbackErr?.name === "AbortError") return;
+          current = null;
+          onError(fallbackErr instanceof SpeechError ? fallbackErr.message : String(fallbackErr?.message || fallbackErr));
+        }
+      },
+    );
   },
   prefetch(text, voice) {
     const key = keyOf(text, voice);
     if (prefetched.has(key)) return;
-    const p = fetchSpeech(text, voice);
-    p.catch(() => {}); // a failed prefetch is reported when its sentence is spoken
-    prefetched.set(key, p);
+    const s = openStream(text, voice);
+    s.done.catch(() => {}); // a failed prefetch is reported when its sentence is spoken
+    prefetched.set(key, s);
   },
   stop() {
     current = null;
@@ -104,7 +149,13 @@ const tts = {
 
 // Audio events from the offscreen document.
 function onAudioEvent(msg) {
-  if (msg.type === "audio-started") return highlightCurrent();
+  if (msg.type === "audio-started") {
+    if (firstAudioMs === null && playStart) {
+      firstAudioMs = Date.now() - playStart;
+      onState({ ...lastState }); // popup shows the measured number
+    }
+    return highlightCurrent();
+  }
   const c = current;
   current = null;
   if (msg.type === "audio-ended") c?.onEnd();
@@ -123,12 +174,14 @@ async function startPlayback(tab, message) {
   const texts = selection && selection.trim() ? [selection] : blocks;
   const list = texts.flatMap((text, block) => chunk(text).map((c) => ({ ...c, block })));
   await chrome.storage.session.set({ tabId: tab.id });
+  playStart = Date.now();
+  firstAudioMs = null;
   player.play(list, { voice: settings.voice, rate: settings.rate });
 }
 
 function onState(state) {
-  lastState = state;
-  chrome.runtime.sendMessage({ type: "state", ...state }).catch(() => {}); // popup may be closed
+  lastState = { ...state, ttfaMs: firstAudioMs };
+  chrome.runtime.sendMessage({ type: "state", ...lastState }).catch(() => {}); // popup may be closed // popup may be closed
   if (state.status === "idle" || state.status === "done" || state.status === "error") clearHighlight();
 }
 

@@ -4,6 +4,8 @@ import {
   clampRate,
   buttonStates,
   uiStatus,
+  progressText,
+  GENERATING,
 } from "./popup-state.js";
 import { GEMINI_VOICES, voiceLabel } from "./voices.js";
 
@@ -26,6 +28,7 @@ function say(text) {
 }
 
 function send(type) {
+  if (type === "play") say(GENERATING); // immediate feedback, before the first sentence arrives
   return chrome.runtime
     .sendMessage({ type, voice: settings.voice, rate: settings.rate })
     .then((res) => {
@@ -57,9 +60,8 @@ async function refreshKeyState() {
 // Shows the playback state the background reports (also used when the popup reopens mid-read).
 function showState(msg) {
   status = uiStatus(msg.status);
-  const reading = status !== "idle" && msg.total > 0;
   if (msg.error) say(msg.error);
-  else say(reading ? `${status === "paused" ? "Paused" : "Reading"} ${msg.index + 1} of ${msg.total}` : "");
+  else say(progressText(msg, status));
   render();
 }
 
