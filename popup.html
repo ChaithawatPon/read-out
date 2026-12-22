@@ -35,36 +35,61 @@
       color: var(--fg);
       font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
     }
-    h1 { font-size: 15px; margin: 0 0 10px; }
+    h1 {
+      display: flex; align-items: center; gap: 6px;
+      font: 700 17px/1.2 "Chalkboard SE", "Noteworthy", cursive;
+      margin: 0 0 10px;
+    }
+    .ic { display: inline-flex; flex: none; }
+    .ic svg { width: 20px; height: 20px; }
     .row { display: flex; gap: 8px; margin-bottom: 12px; }
     button {
+      position: relative;
       flex: 1;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
       padding: 7px 8px;
-      border: 1px solid var(--line);
+      border: 0;
       border-radius: 6px;
-      background: var(--bg);
+      background: none;
       color: var(--fg);
       font: inherit;
       cursor: pointer;
+      isolation: isolate;
     }
-    button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
-    button:disabled { opacity: 0.45; cursor: default; }
+    /* hand-drawn ink border: the wobble filter touches this pseudo-element only */
+    button::before, select::before {
+      content: ""; position: absolute; inset: -2px;
+      border: 2px solid var(--fg); border-radius: 12px 9px 13px 10px / 9px 13px 10px 12px;
+      filter: url(#ra-brush); pointer-events: none;
+    }
+    button.primary { color: var(--accent-fg); }
+    button.primary::after {
+      content: ""; position: absolute; inset: 1px; z-index: -1;
+      background: var(--accent); border-radius: inherit; filter: url(#ra-brush);
+    }
+    button:disabled { opacity: 0.4; cursor: default; }
     button:focus-visible, select:focus-visible, input:focus-visible {
       outline: 3px solid var(--focus);
       outline-offset: 2px;
     }
-    label { display: block; margin-bottom: 4px; color: var(--muted); }
+    label {
+      display: grid; grid-template-columns: 22px 1fr; align-items: center; column-gap: 6px;
+      margin-bottom: 8px; color: var(--muted);
+    }
     .field { margin-bottom: 12px; }
-    select, input[type="range"] { width: 100%; }
+    label select, label input { grid-column: 1 / -1; width: 100%; }
     select {
+      position: relative;
       padding: 6px;
-      border: 1px solid var(--line);
+      border: 0;
       border-radius: 6px;
       background: var(--bg);
       color: var(--fg);
       font: inherit;
     }
-    .note { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+    select::before { inset: -1px; border-width: 1.5px; }
+    input[type="range"] { accent-color: var(--accent); }
+    .note { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--muted); font-size: 12px; }
     #status { min-height: 1.4em; margin: 0; color: var(--muted); }
     [hidden] { display: none !important; }
     .sr-only {
@@ -73,25 +98,27 @@
   </style>
 </head>
 <body>
-  <h1>Read Aloud</h1>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="ra-brush" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="3" seed="7"/><feDisplacementMap in="SourceGraphic" scale="6"/></filter></svg>
+
+  <h1><span class="ic" id="logo" aria-hidden="true"></span>Read Aloud</h1>
 
   <div class="row" role="group" aria-label="Playback">
-    <button id="play" class="primary" type="button">Play</button>
-    <button id="pause" type="button" disabled>Pause</button>
-    <button id="stop" type="button" disabled>Stop</button>
+    <button id="play" class="primary" type="button"><span class="ic" id="play-ic" aria-hidden="true"></span><span id="play-lbl">Play</span></button>
+    <button id="pause" type="button" disabled><span class="ic" id="pause-ic" aria-hidden="true"></span><span id="pause-lbl">Pause</span></button>
+    <button id="stop" type="button" disabled><span class="ic" id="stop-ic" aria-hidden="true"></span><span>Stop</span></button>
   </div>
 
   <div class="field">
-    <label for="voice">Voice</label>
+    <label for="voice"><span class="ic" id="voice-ic" aria-hidden="true"></span>Voice</label>
     <select id="voice"></select>
   </div>
 
   <div class="field">
-    <label for="rate">Speed <span id="rate-out">1.0x</span></label>
+    <label for="rate"><span class="ic" id="speed-ic" aria-hidden="true"></span>Speed <span id="rate-out">1.0x</span></label>
     <input id="rate" type="range" min="0.8" max="2" step="0.1" value="1">
   </div>
 
-  <p class="note">Speech is made on this device. Nothing is sent anywhere.</p>
+  <p class="note"><span class="ic" id="lock-ic" aria-hidden="true"></span>Speech is made on this device. Nothing is sent anywhere.</p>
   <p id="status" role="status" aria-live="polite"></p>
 
   <script type="module" src="src/popup.js"></script>

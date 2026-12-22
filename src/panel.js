@@ -2,6 +2,7 @@
 // Loaded by content.js. It shows the text being read, the current sentence and the current word, and
 // its buttons send pause/resume/stop/speed to background. Pure helpers are exported for node tests.
 import { splitWords } from "./word-timing.js";
+import { ICON, BRUSH_FILTER } from "./icons.js";
 
 export const HOST_TAG = "read-aloud-panel";
 export const SPEEDS = [0.8, 1, 1.25, 1.5, 2];
@@ -36,36 +37,60 @@ export function progressFraction({ index = 0, total = 0, word }, sentenceWords =
 const CSS = `
 :host { all: initial; }
 :host([hidden]) { display: none; }
+/* Brush pass: the wobble filter (defined in BRUSH_FILTER, same shadow root) touches border pseudo-elements only. */
 .panel { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; box-sizing: border-box; width: 320px;
   max-width: calc(100vw - 32px); max-height: 380px; display: flex; flex-direction: column; background: #fff; color: #1c1d21;
-  border: 1px solid #d9dce2; border-radius: 14px; box-shadow: 0 10px 30px #0003; font: 14px/1.5 -apple-system, system-ui, sans-serif; }
+  --ink: #1f2430; --hl: #fde047; --accent: #2563eb;
+  border-radius: 14px; isolation: isolate; font: 14px/1.5 -apple-system, system-ui, sans-serif; }
+.panel::before { content: ""; position: absolute; inset: -2px; border: 2.5px solid var(--ink); border-radius: inherit;
+  filter: url(#ra-brush); pointer-events: none; }
 header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
-header b { font-weight: 600; }
+header b { font: 700 17px/1.2 "Chalkboard SE", "Noteworthy", cursive; }
+.ic { display: inline-flex; flex: none; }
+.ic svg { width: 20px; height: 20px; }
+.logo svg { width: 26px; height: 26px; }
 .sub { color: #6b6f78; font-size: 12px; flex: 1; }
-button { font: inherit; color: inherit; background: #fff; border: 1px solid #cfd3da; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
-button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+button { position: relative; isolation: isolate; font: inherit; color: inherit; background: none; border: 0; border-radius: 8px;
+  padding: 6px 10px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+button::before { content: ""; position: absolute; inset: -2px; border: 2px solid var(--ink); border-radius: inherit;
+  filter: url(#ra-brush); pointer-events: none; }
+button:focus-visible { outline: 2px solid var(--focus, #2563eb); outline-offset: 2px; }
 button:disabled { opacity: .45; cursor: default; }
-.x { border: 0; font-size: 18px; padding: 0 4px; }
+.x { font-size: 18px; padding: 2px 4px; }
 .bar { height: 3px; background: #eceef2; }
-.bar i { display: block; height: 3px; background: #2563eb; width: 0; transition: width .15s linear; }
+.bar i { display: block; height: 3px; background: var(--accent); width: 0; transition: width .15s linear; }
 .text { padding: 8px 12px; overflow: auto; flex: 1; min-height: 150px; }
-.text p { margin: 0 0 8px; padding: 4px 6px; border-radius: 6px; }
-.now { background: #ffef7a; color: #111; }
+.text p { position: relative; isolation: isolate; margin: 0 0 8px; padding: 4px 6px; border-radius: 6px; }
+/* Highlighter stroke behind the current sentence */
+.now::before { content: ""; position: absolute; inset: 0 -3px 2px -3px; z-index: -1; background: var(--hl); opacity: .65;
+  border-radius: 40% 8px 45% 6px / 8px 45% 6px 40%; filter: url(#ra-brush); transform: rotate(-.6deg); }
 .read { color: #9a9da5; }
 .w.wn { background: #ff9f1c; color: #111; border-radius: 3px; }
 footer { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid #eceef2; }
-.main { flex: 1; background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 600; }
+.main { flex: 1; color: #fff; font-weight: 600; }
+.main::after { content: ""; position: absolute; inset: 1px; z-index: -1; background: var(--accent); border-radius: inherit;
+  filter: url(#ra-brush); }
 .sp { width: 58px; }
 .err { background: #fdecec; border-radius: 8px; padding: 10px; color: #7a1d1d; }
 @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
 @media (prefers-color-scheme: dark) {
-  .panel, button { background: #1f2126; color: #eee; border-color: #3a3d45; }
+  .panel { background: #1f2126; color: #eee; --ink: #eceef3; --hl: #6d5d00; --focus: #8ab4ff; }
   .sub { color: #aaa; } .bar { background: #33363d; }
-  .now { background: #6d5d00; color: #eee; } .read { color: #8a8e97; }
+  .read { color: #8a8e97; }
   .err { background: #4a2323; color: #ffd9d9; } footer { border-color: #33363d; }
-  .main { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .main { color: #fff; }
 }
 `;
+
+// A button with an icon span and a label span: label updates never wipe the icon.
+function iconButton(el, cls, iconName, label) {
+  const b = el("button", cls);
+  const ic = el("span", "ic");
+  ic.innerHTML = ICON[iconName];
+  const lb = el("span", "lbl", label);
+  b.append(ic, lb);
+  return { b, ic, lb, icon: iconName };
+}
 
 export function createPanel({ doc = globalThis.document, send = () => {} } = {}) {
   const host = doc.createElement(HOST_TAG);
@@ -86,10 +111,13 @@ export function createPanel({ doc = globalThis.document, send = () => {} } = {})
   root.setAttribute("role", "dialog");
   root.setAttribute("aria-label", "Read Aloud");
   const head = el("header");
-  head.append(el("b", "", "Read Aloud"));
+  const logo = el("span", "ic logo");
+  logo.innerHTML = ICON.logo;
+  head.append(logo, el("b", "", "Read Aloud"));
   const sub = el("span", "sub");
   sub.setAttribute("aria-live", "polite");
-  const close = el("button", "x", "×");
+  const close = el("button", "x");
+  close.innerHTML = ICON.close;
   close.setAttribute("aria-label", "Close");
   head.append(sub, close);
   const bar = el("div", "bar");
@@ -98,12 +126,16 @@ export function createPanel({ doc = globalThis.document, send = () => {} } = {})
   const text = el("div", "text");
   text.tabIndex = 0;
   const foot = el("footer");
-  const main = el("button", "main");
-  const stop = el("button", "", "■ Stop");
+  const mainBtn = iconButton(el, "main", "pause", "Pause");
+  const main = mainBtn.b;
+  const stopBtn = iconButton(el, "", "stop", "Stop");
+  const stop = stopBtn.b;
   const speed = el("button", "sp");
   foot.append(main, stop, speed);
   root.append(head, bar, text, foot);
-  shadow.append(style, root);
+  const defs = el("div");
+  defs.innerHTML = BRUSH_FILTER;
+  shadow.append(style, defs, root);
   doc.body.append(host);
 
   let state = { status: "idle", index: 0, total: 0, rate: 1 };
@@ -144,6 +176,12 @@ export function createPanel({ doc = globalThis.document, send = () => {} } = {})
     p.replaceChildren(...nodes);
   }
 
+  // Swaps icon and label of the main button; the icon is re-set only when it changes.
+  function setMain(icon, label) {
+    if (mainBtn.icon !== icon) { mainBtn.ic.innerHTML = ICON[icon]; mainBtn.icon = icon; }
+    mainBtn.lb.textContent = label;
+  }
+
   function paint() {
     const { status, index = 0 } = state;
     sub.textContent = labelFor(state);
@@ -151,9 +189,10 @@ export function createPanel({ doc = globalThis.document, send = () => {} } = {})
     fill.style.width = `${Math.round(progressFraction(state, sentenceWords) * 100)}%`;
 
     main.disabled = status === "loading";
-    if (status === "paused") { main.textContent = "▶ Resume"; main.onclick = () => sendAction("resume"); }
-    else if (status === "finished" || status === "error") { main.textContent = "Close"; main.onclick = () => { sendAction("stop"); hide(); }; }
-    else { main.textContent = "❚❚ Pause"; main.onclick = () => sendAction("pause"); }
+    if (status === "loading") setMain("wait", "Loading");
+    else if (status === "paused") { setMain("play", "Resume"); main.onclick = () => sendAction("resume"); }
+    else if (status === "finished" || status === "error") { setMain("close", "Close"); main.onclick = () => { sendAction("stop"); hide(); }; }
+    else { setMain("pause", "Pause"); main.onclick = () => sendAction("pause"); }
     speed.textContent = speedLabel(rate);
 
     if (status === "error") {
