@@ -4,8 +4,9 @@ A Chrome extension (MV3) that reads the current page aloud with Google Gemini TT
 No build step, no dependencies, plain ES modules. Page text is sent to Google to make the speech.
 
 ## Behaviour
-- Toolbar popup: Play, Pause/Resume, Stop, speed slider (0.8 to 2.0), two voice menus (English, Thai).
-  Each menu lists only the 30 official Gemini voices as "Name - Style". Default Kore. Remembered.
+- Toolbar popup: Play, Pause/Resume, Stop, speed slider (0.8 to 2.0), one "Voice" menu.
+  It lists only the 30 official Gemini voices as "Name - Style". The same voice reads Thai and English
+  (Gemini detects the language). Default Kore. Remembered.
 - API key field (password type) with Save and Remove. Status reads "Key saved" or "No key saved".
   The key lives in `chrome.storage.local` only (never sync, never logged, never shown back), and is sent
   only to Google, in the `x-goog-api-key` header.
@@ -28,25 +29,26 @@ No build step, no dependencies, plain ES modules. Page text is sent to Google to
   response_format: {type: "audio"}, generation_config: {speech_config: [{voice}]}}`.
 - Response: audio is in `steps[]` with `type: "model_output"`, then `content[]` with `type: "audio"` and `data`
   (base64). Unary audio is WAV (24 kHz mono 16-bit). Raw `audio/l16` is wrapped in a WAV header.
-- Thai is supported by the model; the language is detected automatically.
+- Thai is supported by the model; the language is detected automatically, so one voice serves every sentence.
 
 ## Contracts (each file has one owner)
 - `src/chunk.js`: `chunk(text, maxLen = 200) -> [{text, lang}]`. Sentences via `Intl.Segmenter`. Bounds the text per request.
 - `src/extract.js`: `extract(root) -> [{text, node}]` readable blocks in page order.
-- `src/player.js`: `createPlayer(tts, onState)`. `play(chunks, {voiceByLang, rate})`, `pause()`, `resume()`, `stop()`.
-  `tts.speak(text, {item, lang, voice, rate, onEnd, onError})`, `tts.prefetch(text, voice)` (optional, one ahead),
+- `src/player.js`: `createPlayer(tts, onState)`. `play(chunks, {voice, rate})`, `pause()`, `resume()`, `stop()`.
+  `tts.speak(text, {item, voice, rate, onEnd, onError})`, `tts.prefetch(text, voice)` (optional, one ahead),
   `tts.stop()`, `tts.pause()`, `tts.resume()`. A stale event from a stopped run never advances a new run.
 - `src/gemini.js`: `requestSpeech({text, voice, apiKey, signal})` returns `{mime, data}` or throws `SpeechError`;
   `toPlayableUrl({mime, data})` returns a data URL.
 - `src/voices.js`: `GEMINI_VOICES`, `DEFAULT_VOICE = "Kore"`, `voiceLabel`, `isGeminiVoice`.
-- `src/popup-state.js`: pure popup logic (`normalizeSettings`, `setVoice`, `voiceFor`, `clampRate`, button states).
+- `src/popup-state.js`: pure popup logic (`normalizeSettings` -> `{voice, rate}`, `setVoice`, `clampRate`, button states).
+  Settings are `{voice, rate}`. An older `voiceByLang.en` carries over as `voice`; the Thai pick is dropped.
 - `src/background.js`: service worker. The `tts` adapter fetches (Gemini) and hands audio to the offscreen document.
 - `src/offscreen.html` / `src/offscreen.js`: the only place audio plays. Gets `speak|pause|resume|stop` from
   background (`target: "offscreen"`), sends back `audio-started|audio-ended|audio-error`.
 - `popup.html`, `src/popup.js`, `src/content.js`: UI, extraction call, highlighting, messages.
 
 ## Messages
-popup -> background: `{type: "play"|"pause"|"resume"|"stop", voiceByLang, rate}`, `{type: "status"}`
+popup -> background: `{type: "play"|"pause"|"resume"|"stop", voice, rate}`, `{type: "status"}`
 background -> content: `{type: "collect"}` -> `{selection, blocks: [string]}`; `{type: "highlight", block, text}`; `{type: "clear"}`
 background -> offscreen: `{target: "offscreen", type: "speak", src, rate, play}`, `{type: "pause"|"resume"|"stop"}`
 offscreen -> background: `{type: "audio-started"|"audio-ended"|"audio-error", error?}`

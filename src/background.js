@@ -2,7 +2,7 @@
 // Speech: Gemini TTS, fetched here, played by the offscreen document (service workers cannot play audio).
 import { chunk } from "./chunk.js";
 import { createPlayer } from "./player.js";
-import { normalizeSettings, voiceFor } from "./popup-state.js";
+import { normalizeSettings } from "./popup-state.js";
 import { requestSpeech, toPlayableUrl, SpeechError, MESSAGES } from "./gemini.js";
 
 const MENU_ID = "read-selection";
@@ -118,13 +118,12 @@ let lastState = { status: "idle", index: 0, total: 0 }; // lets a reopened popup
 async function startPlayback(tab, message) {
   if (!(await getApiKey())) throw new Error(MESSAGES.noKey);
   const settings = normalizeSettings(message);
-  const voiceByLang = { en: voiceFor(settings, "en"), th: voiceFor(settings, "th") };
   await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["src/content.js"] });
   const { selection, blocks } = await chrome.tabs.sendMessage(tab.id, { type: "collect" });
   const texts = selection && selection.trim() ? [selection] : blocks;
   const list = texts.flatMap((text, block) => chunk(text).map((c) => ({ ...c, block })));
   await chrome.storage.session.set({ tabId: tab.id });
-  player.play(list, { voiceByLang, rate: settings.rate });
+  player.play(list, { voice: settings.voice, rate: settings.rate });
 }
 
 function onState(state) {

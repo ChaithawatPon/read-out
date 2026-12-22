@@ -2,14 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { GEMINI_VOICES, DEFAULT_VOICE, voiceLabel } from "../src/voices.js";
 import {
-  voiceFor,
   clampRate,
   normalizeSettings,
   setVoice,
   buttonStates,
   uiStatus,
-  voiceValue,
-  parseVoiceValue,
   RATE_MIN,
   RATE_MAX,
 } from "../src/popup-state.js";
@@ -24,28 +21,21 @@ test("clampRate keeps speed between 0.8 and 2.0 and falls back to 1", () => {
   assert.equal(clampRate(undefined), 1);
 });
 
-test("normalizeSettings fills defaults and drops unknown languages", () => {
-  assert.deepEqual(normalizeSettings(undefined), { voiceByLang: {}, rate: 1 });
-  assert.deepEqual(
-    normalizeSettings({ voiceByLang: { th: "Kanya", fr: "Amelie", en: 7 }, rate: 9 }),
-    { voiceByLang: { th: "Kanya" }, rate: 2 },
-  );
+test("normalizeSettings fills defaults and clamps speed", () => {
+  assert.deepEqual(normalizeSettings(undefined), { voice: "Kore", rate: 1 });
+  assert.deepEqual(normalizeSettings({ voice: "Puck", rate: 9 }), { voice: "Puck", rate: 2 });
+  assert.deepEqual(normalizeSettings({ voice: "Samantha", rate: 1 }), { voice: "Kore", rate: 1 }, "Mac voice names are not Gemini voices");
 });
 
-test("setVoice changes one language and ignores other languages", () => {
-  const start = { voiceByLang: { th: "Kanya" }, rate: 1.2 };
-  assert.deepEqual(setVoice(start, "en", "Samantha"), {
-    voiceByLang: { th: "Kanya", en: "Samantha" },
-    rate: 1.2,
-  });
-  assert.deepEqual(setVoice(start, "fr", "Amelie"), start);
-  assert.deepEqual(start, { voiceByLang: { th: "Kanya" }, rate: 1.2 });
+test("normalizeSettings carries over an older English voice choice", () => {
+  assert.deepEqual(normalizeSettings({ voiceByLang: { en: "Puck", th: "Zephyr" }, rate: 1.2 }), { voice: "Puck", rate: 1.2 });
+  assert.deepEqual(normalizeSettings({ voiceByLang: { th: "Zephyr" } }), { voice: "Kore", rate: 1 });
 });
 
-test("voiceValue and parseVoiceValue round trip a dropdown value", () => {
-  const value = voiceValue("en", "Daniel");
-  assert.deepEqual(parseVoiceValue(value), { lang: "en", name: "Daniel" });
-  assert.equal(parseVoiceValue("nonsense"), null);
+test("setVoice changes the one voice and leaves the rest alone", () => {
+  const start = { voice: "Kore", rate: 1.2 };
+  assert.deepEqual(setVoice(start, "Puck"), { voice: "Puck", rate: 1.2 });
+  assert.deepEqual(start, { voice: "Kore", rate: 1.2 });
 });
 
 test("buttonStates: idle allows only Play", () => {
@@ -90,10 +80,4 @@ test("the voice list is the 30 official Gemini voices, default Kore", () => {
   assert.ok(GEMINI_VOICES.some((v) => v.name === "Kore" && v.style === "Firm"));
   assert.equal(voiceLabel({ name: "Puck", style: "Upbeat" }), "Puck - Upbeat");
   assert.equal(new Set(GEMINI_VOICES.map((v) => v.name)).size, 30, "no duplicate names");
-});
-
-test("voiceFor returns the saved Gemini voice, else the default", () => {
-  assert.equal(voiceFor({ voiceByLang: { en: "Puck" } }, "en"), "Puck");
-  assert.equal(voiceFor({ voiceByLang: {} }, "th"), "Kore");
-  assert.equal(voiceFor({ voiceByLang: { th: "Samantha" } }, "th"), "Kore", "old Mac voice names are not Gemini voices");
 });

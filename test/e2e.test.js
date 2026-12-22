@@ -304,7 +304,7 @@ test("English page: highlights each sentence as its audio starts, clears at the 
 test("Thai page: Thai sentences use the saved Thai voice and highlight the sentence being heard", async () => {
   const page = makePage(el("p", {}, "ฉันชอบกินข้าวผัดมาก ราคาไม่แพง. วันนี้อากาศดี."));
   const env = newEnv(page);
-  env.sync.settings = { voiceByLang: { th: "Puck" }, rate: 1 };
+  env.sync.settings = { voice: "Puck", rate: 1 };
   await boot(env);
   const popup = await openPopup(env);
 
@@ -333,7 +333,7 @@ test("selection: reads only the selected text and highlights exactly that", asyn
 
 test("context menu reads with the saved voice and speed", async () => {
   const env = newEnv(makePage(el("p", {}, "Hello there friend.")));
-  env.sync.settings = { voiceByLang: { en: "Puck" }, rate: 1.5 };
+  env.sync.settings = { voice: "Puck", rate: 1.5 };
   const chrome = await boot(env);
   await settle();
   for (const fn of chrome._events.menuClicked) fn({ menuItemId: "read-selection" }, env.activeTab);
@@ -367,23 +367,21 @@ test("reopened popup asks for the current state and shows Pause and Stop", async
   assert.match(reopened.byId.status.textContent, /Reading 1 of 2/);
 });
 
-test("popup has a Thai and an English menu of the 30 Gemini voices and saves both", async () => {
+test("popup has one Voice menu of the 30 Gemini voices and saves the pick", async () => {
   const env = newEnv(makePage(el("p", {}, "Hi.")));
   await boot(env);
   const popup = await openPopup(env);
-  const th = popup.byId["voice-th"], en = popup.byId["voice-en"];
-  assert.equal(th.options.length, 30);
-  assert.equal(en.options.length, 30);
-  assert.equal(th.value, "th|Kore");
-  assert.ok(!th.options.some((o) => /Samantha|Kanya|Daniel/.test(o.textContent)), "no Mac voices");
-  assert.equal(th.options[0].textContent, "Zephyr - Bright");
+  const voice = popup.byId.voice;
+  assert.equal(voice.options.length, 30);
+  assert.equal(voice.value, "Kore");
+  assert.ok(!voice.options.some((o) => /Samantha|Kanya|Daniel/.test(o.textContent)), "no Mac voices");
+  assert.equal(voice.options[0].textContent, "Zephyr - Bright");
+  assert.equal(popup.byId["voice-th"], undefined, "no Thai menu");
 
-  en.value = "en|Puck";
-  en.dispatch("change");
-  th.value = "th|Zephyr";
-  th.dispatch("change");
-  await waitFor(() => env.sync.settings?.voiceByLang?.th === "Zephyr");
-  assert.deepEqual(env.sync.settings.voiceByLang, { en: "Puck", th: "Zephyr" });
+  voice.value = "Puck";
+  voice.dispatch("change");
+  await waitFor(() => env.sync.settings?.voice === "Puck");
+  assert.deepEqual(env.sync.settings, { voice: "Puck", rate: 1 });
 });
 
 test("API key: saved to local storage only, never shown back, and removable", async () => {

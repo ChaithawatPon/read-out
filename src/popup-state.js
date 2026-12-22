@@ -5,47 +5,21 @@ export const RATE_MIN = 0.8;
 export const RATE_MAX = 2;
 const RATE_DEFAULT = 1;
 
-// Voice language is the BCP 47 prefix ("th-TH" -> "th"). Only Thai and English menus exist.
-const langOf = (voiceLang) => {
-  const prefix = String(voiceLang ?? "").slice(0, 2).toLowerCase();
-  return prefix === "th" || prefix === "en" ? prefix : null;
-};
-
-// The voice to use for a language: the saved Gemini voice, else the default.
-export function voiceFor(settings, lang) {
-  const name = settings.voiceByLang?.[lang];
-  return isGeminiVoice(name) ? name : DEFAULT_VOICE;
-}
-
 export function clampRate(rate) {
   const n = Number(rate);
   if (!Number.isFinite(n)) return RATE_DEFAULT;
   return Math.min(RATE_MAX, Math.max(RATE_MIN, n));
 }
 
+// Older settings kept one voice per language; the English pick carries over.
 export function normalizeSettings(raw) {
-  const voiceByLang = {};
-  for (const lang of ["th", "en"]) {
-    const name = raw?.voiceByLang?.[lang];
-    if (typeof name === "string" && name) voiceByLang[lang] = name;
-  }
-  return { voiceByLang, rate: clampRate(raw?.rate) };
+  const saved = isGeminiVoice(raw?.voice) ? raw.voice : raw?.voiceByLang?.en;
+  const voice = isGeminiVoice(saved) ? saved : DEFAULT_VOICE;
+  return { voice, rate: clampRate(raw?.rate) };
 }
 
-export function setVoice(settings, voiceLang, name) {
-  const lang = langOf(voiceLang);
-  if (!lang) return settings;
-  return { ...settings, voiceByLang: { ...settings.voiceByLang, [lang]: name } };
-}
-
-// Dropdown values carry both language and name; "|" separates them (names do not contain it in practice).
-export const voiceValue = (lang, name) => `${lang}|${name}`;
-
-export function parseVoiceValue(value) {
-  const i = String(value).indexOf("|");
-  if (i < 0) return null;
-  const lang = langOf(value.slice(0, i));
-  return lang ? { lang, name: value.slice(i + 1) } : null;
+export function setVoice(settings, name) {
+  return { ...settings, voice: name };
 }
 
 // status is "idle" | "playing" | "paused".

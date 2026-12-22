@@ -4,9 +4,6 @@ import {
   clampRate,
   buttonStates,
   uiStatus,
-  voiceValue,
-  voiceFor,
-  parseVoiceValue,
 } from "./popup-state.js";
 import { GEMINI_VOICES, voiceLabel } from "./voices.js";
 
@@ -30,7 +27,7 @@ function say(text) {
 
 function send(type) {
   return chrome.runtime
-    .sendMessage({ type, voiceByLang: settings.voiceByLang, rate: settings.rate })
+    .sendMessage({ type, voice: settings.voice, rate: settings.rate })
     .then((res) => {
       if (res && res.ok === false) say(res.error);
     }, () => say("Could not reach the reader. Reload the page and try again."));
@@ -40,18 +37,15 @@ function saveSettings() {
   chrome.storage.sync.set({ settings });
 }
 
-// One dropdown per language, each listing the official Gemini voices.
+// One menu for every sentence, Thai or English, listing the official Gemini voices.
 function fillVoices() {
-  for (const lang of ["en", "th"]) {
-    const select = $(`voice-${lang}`);
-    select.replaceChildren(...GEMINI_VOICES.map((v) => {
-      const option = document.createElement("option");
-      option.value = voiceValue(lang, v.name);
-      option.textContent = voiceLabel(v);
-      return option;
-    }));
-    select.value = voiceValue(lang, voiceFor(settings, lang));
-  }
+  $("voice").replaceChildren(...GEMINI_VOICES.map((v) => {
+    const option = document.createElement("option");
+    option.value = v.name;
+    option.textContent = voiceLabel(v);
+    return option;
+  }));
+  $("voice").value = settings.voice;
 }
 
 async function refreshKeyState() {
@@ -89,14 +83,10 @@ $("play").addEventListener("click", () => send("play"));
 $("pause").addEventListener("click", () => send(status === "paused" ? "resume" : "pause"));
 $("stop").addEventListener("click", () => send("stop"));
 
-for (const lang of ["en", "th"]) {
-  $(`voice-${lang}`).addEventListener("change", (e) => {
-    const picked = parseVoiceValue(e.target.value);
-    if (!picked || picked.lang !== lang) return;
-    settings = setVoice(settings, picked.lang, picked.name);
-    saveSettings();
-  });
-}
+$("voice").addEventListener("change", (e) => {
+  settings = setVoice(settings, e.target.value);
+  saveSettings();
+});
 
 $("rate").addEventListener("input", (e) => {
   settings = { ...settings, rate: clampRate(e.target.value) };
