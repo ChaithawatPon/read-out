@@ -125,3 +125,21 @@ test("base64 round-trips PCM bytes, including large pieces", () => {
   assert.deepEqual(fromBase64(toBase64(big)), big);
   assert.deepEqual(fromBase64(toBase64(new Uint8Array([0, 255, 1, 128]))), new Uint8Array([0, 255, 1, 128]));
 });
+
+test("progress(): audio clock runs from the sentence start, holds while suspended, duration known at end", () => {
+  const ctx = fakeCtx();
+  const q = createPcmQueue(ctx, { onStart() {}, onEnded() {} });
+  q.begin({ rate: 2, play: true });
+  assert.deepEqual(q.progress(), { t: 0, duration: null }, "nothing played yet");
+  ctx.currentTime = 1;
+  q.push(bytes(48000)); // 24000 samples = 1 s of audio at 24 kHz
+  ctx.currentTime = 1.25;
+  assert.equal(q.progress().t, 0.25);
+  assert.equal(q.progress().duration, null, "duration waits for the end of the sentence");
+  ctx.suspend();
+  ctx.currentTime = 9; // a suspended context does not advance its clock, so simulate the hold
+  ctx.currentTime = 1.25;
+  assert.equal(q.progress().t, 0.25, "pause holds the clock");
+  q.end();
+  assert.equal(q.progress().duration, 0.5, "1 s of samples at rate 2 plays in 0.5 s");
+});

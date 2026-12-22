@@ -8,7 +8,7 @@ export function createPcmQueue(ctx, { onStart, onEnded }) {
   let rate = 1;
   let carry = null; // a lone byte left over at a piece boundary
   let sources = [];
-  let sentence = null; // {started, ended, last, lastDone}
+  let sentence = null; // {started, ended, last, lastDone, startAt, samples, rate}
 
   function push(bytes) {
     let b = bytes;
@@ -28,7 +28,8 @@ export function createPcmQueue(ctx, { onStart, onEnded }) {
     src.start(start);
     nextTime = start + buffer.duration / rate;
     sources.push(src);
-    if (!sentence.started) { sentence.started = true; onStart(start - ctx.currentTime); }
+    sentence.samples += n;
+    if (!sentence.started) { sentence.started = true; sentence.startAt = start; onStart(start - ctx.currentTime); }
     sentence.last = src;
     src.onended = () => {
       sources = sources.filter((s) => s !== src);
@@ -40,7 +41,7 @@ export function createPcmQueue(ctx, { onStart, onEnded }) {
   return {
     begin({ rate: r = 1, play = true }) {
       rate = r;
-      sentence = { started: false, ended: false, last: null, lastDone: false };
+      sentence = { started: false, ended: false, last: null, lastDone: false, startAt: 0, samples: 0, rate };
       if (play && ctx.state === "suspended") ctx.resume();
     },
     push,
@@ -48,6 +49,14 @@ export function createPcmQueue(ctx, { onStart, onEnded }) {
       if (!sentence) return;
       sentence.ended = true;
       if (!sentence.last || sentence.lastDone) { sentence = null; onEnded(); }
+    },
+    // Audio clock for the word highlight: seconds of this sentence played so far (the context stops
+    // counting while suspended, so pause holds it). duration is null until the sentence's end has arrived.
+    progress() {
+      if (!sentence) return { t: 0, duration: null };
+      const t = sentence.started ? Math.max(0, ctx.currentTime - sentence.startAt) : 0;
+      const duration = sentence.ended ? sentence.samples / PCM_RATE / sentence.rate : null;
+      return { t, duration };
     },
     cancel() {
       for (const s of sources) { s.onended = null; try { s.stop(); } catch { /* already stopped */ } }

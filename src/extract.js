@@ -1,7 +1,8 @@
 // Collect readable text blocks from a DOM root, in page order.
 // Works on real DOM nodes and on plain objects with the same fields.
 
-const SKIP = new Set(["NAV", "HEADER", "FOOTER", "ASIDE", "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
+// READ-ALOUD-PANEL is our own reading panel: never read it aloud.
+const SKIP = new Set(["NAV", "HEADER", "FOOTER", "ASIDE", "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "READ-ALOUD-PANEL"]);
 const BLOCK = new Set([
   "ADDRESS", "ARTICLE", "BLOCKQUOTE", "DD", "DETAILS", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE",
   "H1", "H2", "H3", "H4", "H5", "H6", "LI", "MAIN", "OL", "P", "PRE", "SECTION", "SUMMARY",

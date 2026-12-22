@@ -21,7 +21,9 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "src/extract.js"
+        "src/extract.js",
+        "src/panel.js",
+        "src/word-timing.js"
       ],
       "matches": [
         "<all_urls>"

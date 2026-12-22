@@ -79,6 +79,8 @@ export function createPlayer(tts, onState) {
       status = "speaking";
       emit();
     },
+    // Speed for the next sentences; the one already speaking keeps its speed.
+    setRate(r) { rate = r || 1; },
     stop() {
       runId++;
       tts.stop();

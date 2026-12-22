@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reading panel: manual check</title>
+  <style>
+    body { margin: 0; padding: 16px; font: 16px/1.6 -apple-system, system-ui, sans-serif; background: #fff; color: #1c1d21; }
+    @media (prefers-color-scheme: dark) { body { background: #141518; color: #eee; } }
+    main { max-width: 640px; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+    button { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid #888; background: transparent; color: inherit; }
+    #log { font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap; color: #666; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Reading panel, fake player</h1>
+    <p>Served over http (for example <code>python3 -m http.server</code> in the repo root), then open
+      <code>/test/manual/panel.html</code>. The panel is the card at the bottom right. A fake clock stands in for the audio:
+      it moves at the real speed, stops on Pause, and speeds up or slows down with the speed button.</p>
+    <div class="controls">
+      <button id="play">Play sample</button>
+      <button id="play-thai">Play Thai sample</button>
+      <button id="slow-load">Play with slow voice load</button>
+      <button id="fail">Play, then fail</button>
+    </div>
+    <p>Sample text on the page. The panel must not read or pick up this text.</p>
+    <p>The city library opened a new reading room this week. It has long tables, soft light and a quiet corner for children.</p>
+    <p>วันนี้อากาศดีมาก เราจะไปดื่มมัทฉะกัน</p>
+    <p>Visitors can borrow headphones at the front desk.</p>
+    <div id="log" aria-live="off"></div>
+  </main>
+
+  <script type="module">
+    import { createPanel } from "../../src/panel.js";
+    import { wordTimeline, wordIndexAt, splitWords } from "../../src/word-timing.js";
+
+    const log = (line) => { document.getElementById("log").textContent += line + "\n"; };
+    const ENGLISH = [
+      "The city library opened a new reading room this week.",
+      "It has long tables, soft light and a quiet corner for children.",
+      "Visitors can borrow headphones at the front desk.",
+    ];
+    const THAI = ["วันนี้อากาศดีมาก เราจะไปดื่มมัทฉะกัน", "Visitors can borrow headphones at the front desk."];
+
+    // Fake player. Its clock moves in real seconds only while playing; word timing comes from word-timing.js,
+    // with the duration estimated (streamed audio does not know it yet). It answers the panel's actions
+    // the way background.js does.
+    function fakePlayer({ sentences, loadMs = 300, failAt = null }) {
+      let index = 0, rate = 1, status = "idle", t = 0, wordNow = -1, timer = null;
+      const panel = createPanel({ doc: document, send: (type, extra) => onAction(type, extra) });
+      const show = (extra = {}) => panel.render({ status, index, total: sentences.length, rate, word: wordNow >= 0 ? { index: wordNow } : null, ...extra });
+
+      function stopClock() { clearInterval(timer); timer = null; }
+      function startClock() { stopClock(); timer = setInterval(tick, 100); }
+      function tick() {
+        t += 0.1;
+        const list = wordTimeline(sentences[index], { rate });
+        const w = wordIndexAt(list, t);
+        if (w !== wordNow) { wordNow = w; log(`word ${w}: ${splitWords(sentences[index])[w]?.text ?? ""}`); show(); }
+        if (t >= list.at(-1).t1) next();
+      }
+      function next() {
+        stopClock();
+        index++; t = 0; wordNow = -1;
+        if (index === failAt) { status = "error"; log("error"); return show(); }
+        if (index >= sentences.length) { status = "done"; log("finished"); return show(); }
+        begin();
+      }
+      function begin() {
+        status = "loading"; show();
+        setTimeout(() => { if (status === "loading") { status = "speaking"; show(); startClock(); } }, loadMs);
+      }
+      function onAction(type, extra) {
+        log(`panel → ${type}${extra ? " " + JSON.stringify(extra) : ""}`);
+        if (type === "pause" && status === "speaking") { stopClock(); status = "paused"; show(); }
+        else if (type === "resume" && status === "paused") { status = "speaking"; startClock(); show(); }
+        else if (type === "speed") { rate = extra.rate; show(); }
+        else if (type === "stop") { stopClock(); status = "idle"; panel.render({ status: "closed" }); }
+      }
+      return {
+        start() {
+          index = 0; t = 0; wordNow = -1; rate = 1;
+          panel.render({ status: "loading", index: 0, total: sentences.length, rate, chunks: sentences, word: null });
+          setTimeout(() => { if (status === "loading") { status = "speaking"; show(); startClock(); } }, loadMs);
+          status = "loading";
+        },
+      };
+    }
+
+    document.getElementById("play").onclick = () => fakePlayer({ sentences: ENGLISH }).start();
+    document.getElementById("play-thai").onclick = () => fakePlayer({ sentences: THAI }).start();
+    document.getElementById("slow-load").onclick = () => fakePlayer({ sentences: ENGLISH, loadMs: 2500 }).start();
+    document.getElementById("fail").onclick = () => fakePlayer({ sentences: ENGLISH, failAt: 1 }).start();
+  </script>
+</body>
+</html>

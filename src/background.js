@@ -4,7 +4,9 @@
 import { chunk } from "./chunk.js";
 import { createPlayer } from "./player.js";
 import { toBase64 } from "./pcm-queue.js";
-import { normalizeSettings, speechRoute } from "./popup-state.js";
+import { normalizeSettings, speechRoute, clampRate } from "./popup-state.js";
+import { splitWords, wordTimeline, wordIndexAt, wordIndexAtChar } from "./word-timing.js";
+import { isAllowed } from "./panel-guard.js";
 import { speakThai } from "./thai-tts.js";
 import { requestSpeech, streamSpeech, toPlayableUrl, SpeechError, MESSAGES } from "./gemini.js";
 
@@ -20,6 +22,14 @@ const controllers = new Set(); // in-flight Gemini requests; stop aborts them
 const prefetched = new Map(); // "voice\ntext" -> open stream of the next sentence (at most one ahead)
 let playStart = 0; // when Play was pressed; time-to-first-audio is measured from here
 let firstAudioMs = null;
+let readingTabId = null; // the tab being read; the panel may drive only this tab
+let currentRate = 1;
+let audioOn = false; // audio has started for the current sentence (the panel says "Loading voice" until then)
+let panelChunks = null; // the sentence list, sent once with the first panel state of a run
+let clock = null; // {item, duration, rate, charIndex}: the word clock for the sentence being spoken
+let wordItem = null; // the item whose word is highlighted now
+let wordIdx = -1;
+let wall = null; // Thai: chrome.tts has no audio clock, so a wall clock stands in until its word events arrive
 const keyOf = (text, voice) => `${voice}\n${text}`;
 
 async function getApiKey() {
@@ -105,15 +115,21 @@ function speakThaiSentence(text, { item, rate, onEnd, onError }) {
   const live = () => current?.id === id;
   speakThai(text, {
     rate,
-    onStart: () => { if (live()) audioStarted(); },
-    onEnd: () => { if (live()) { current = null; onEnd(); } },
-    onError: (error) => { if (live()) { current = null; onError(error); } },
+    onStart: () => { if (live()) { startWall(); audioStarted(); } },
+    onWord: (charIndex) => { if (live()) thaiWord(item, charIndex); },
+    onEnd: () => { if (live()) { stopWall(); current = null; onEnd(); } },
+    onError: (error) => { if (live()) { stopWall(); current = null; onError(error); } },
   });
 }
 
 // Streaming first. A stream error that is not a key, quota or abort problem falls back to the whole file.
 const tts = {
   speak(text, opts) {
+    audioOn = false;
+    wordItem = null;
+    wordIdx = -1;
+    currentRate = opts.rate;
+    pushPanel(lastState);
     const route = speechRoute(opts.engine, opts.item);
     if (route === "kokoro") return speakKokoro(text, opts);
     if (route === "thai") return speakThaiSentence(text, opts);
@@ -130,10 +146,12 @@ const tts = {
     for (const ctl of controllers) ctl.abort();
     controllers.clear();
     chrome.tts.stop();
+    stopWall();
+    clock = null;
     toOffscreen({ type: "stop" });
   },
-  pause() { paused = true; chrome.tts.pause(); toOffscreen({ type: "pause" }); },
-  resume() { paused = false; chrome.tts.resume(); toOffscreen({ type: "resume" }); },
+  pause() { paused = true; chrome.tts.pause(); holdWall(true); toOffscreen({ type: "pause" }); },
+  resume() { paused = false; chrome.tts.resume(); holdWall(false); toOffscreen({ type: "resume" }); },
 };
 
 function speakGemini(text, { item, voice, rate, onEnd, onError }) {
@@ -183,6 +201,8 @@ function prefetchGemini(text, voice) {
 
 // Audio events from the offscreen document.
 function audioStarted() {
+  audioOn = true;
+  pushPanel(lastState);
   if (firstAudioMs === null && playStart) {
     firstAudioMs = Date.now() - playStart;
     onState({ ...lastState, loading: false }); // popup shows the measured number
@@ -190,8 +210,71 @@ function audioStarted() {
   return highlightCurrent();
 }
 
+// Audio clock from offscreen (about 10 a second while playing): where the word is in the current sentence.
+function onProgress(msg) {
+  const item = current?.item;
+  if (!item || !audioOn) return;
+  if (!clock || clock.item !== item) clock = { item, duration: null, rate: currentRate, charIndex: null };
+  if (clock.charIndex != null) return; // Thai word events are exact; the clock is only a fallback
+  if (Number.isFinite(msg.duration) && msg.duration > 0) clock.duration = msg.duration;
+  setWord(wordIndexAt(wordTimeline(item.text, clock), msg.t), item);
+}
+
+// chrome.tts word event: exact word start in characters.
+function thaiWord(item, charIndex) {
+  clock = { item, duration: null, rate: currentRate, charIndex };
+  setWord(wordIndexAtChar(splitWords(item.text), charIndex), item);
+}
+
+function setWord(index, item) {
+  if (index < 0 || (item === wordItem && index === wordIdx)) return;
+  const w = splitWords(item.text)[index];
+  if (!w) return;
+  wordItem = item;
+  wordIdx = index;
+  if (readingTabId != null) sendToContent(readingTabId, { type: "word", start: w.start, end: w.end });
+  pushPanel(lastState);
+}
+
+function startWall() {
+  stopWall();
+  wall = { t0: Date.now(), held: 0, heldAt: null };
+  wall.timer = setInterval(() => onProgress({ t: wallTime(), duration: null }), 100);
+}
+function wallTime() { return wall ? ((wall.heldAt ?? Date.now()) - wall.t0 - wall.held) / 1000 : 0; }
+function holdWall(on) {
+  if (!wall) return;
+  if (on) wall.heldAt ??= Date.now();
+  else { wall.held += Date.now() - wall.heldAt; wall.heldAt = null; }
+}
+function stopWall() { if (wall) clearInterval(wall.timer); wall = null; }
+
+// The reading panel gets the run's state; "closed" hides it.
+function panelStatus(state) {
+  if (state.status === "idle") return "closed";
+  if (state.status === "done") return "finished";
+  if (state.status === "error") return "error";
+  if (state.status === "paused") return "paused";
+  return state.loading || !audioOn ? "loading" : "reading";
+}
+
+function pushPanel(state) {
+  if (readingTabId == null) return;
+  const msg = {
+    status: panelStatus(state),
+    index: state.index ?? 0,
+    total: state.total ?? 0,
+    word: wordIdx >= 0 ? { index: wordIdx } : null,
+    rate: currentRate,
+    error: state.error,
+  };
+  if (panelChunks) { msg.chunks = panelChunks; panelChunks = null; }
+  sendToContent(readingTabId, { type: "panel", state: msg });
+}
+
 function onAudioEvent(msg) {
   if (msg.type === "audio-started") return audioStarted();
+  if (msg.type === "audio-progress") return onProgress(msg);
   if (msg.type === "audio-loading") return onState({ ...lastState, loading: true }); // first offline use
   const c = current;
   current = null;
@@ -213,13 +296,16 @@ async function startPlayback(tab, message) {
   await chrome.storage.session.set({ tabId: tab.id });
   playStart = Date.now();
   firstAudioMs = null;
+  readingTabId = tab.id;
+  panelChunks = list.map((c) => c.text);
   player.play(list, { voice: settings.voice, rate: settings.rate, engine: settings.engine });
 }
 
 function onState(state) {
   lastState = { ...state, ttfaMs: firstAudioMs };
-  chrome.runtime.sendMessage({ type: "state", ...lastState }).catch(() => {}); // popup may be closed // popup may be closed
+  chrome.runtime.sendMessage({ type: "state", ...lastState }).catch(() => {}); // popup may be closed
   if (state.status === "idle" || state.status === "done" || state.status === "error") clearHighlight();
+  pushPanel(lastState);
 }
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -234,7 +320,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // Only the extension's own pages (popup, offscreen document) may talk here.
-  if (sender.id !== chrome.runtime.id || sender.tab) return false;
+  if (sender.id !== chrome.runtime.id || !isAllowed(message, sender, readingTabId)) return false;
   if (String(message.type).startsWith("audio-")) { onAudioEvent(message); return false; }
   if (message.type === "status") { sendResponse({ type: "state", ...lastState }); return false; }
   (async () => {
@@ -247,6 +333,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "pause": player.pause(); break;
       case "resume": player.resume(); break;
       case "stop": player.stop(); break;
+      case "speed":
+        currentRate = clampRate(message.rate);
+        player.setRate(currentRate);
+        pushPanel(lastState);
+        break;
       case "warm": await toOffscreen({ type: "kokoro-warm", voice: message.voice }, { create: true }); break;
     }
     sendResponse({ ok: true });

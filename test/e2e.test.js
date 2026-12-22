@@ -336,6 +336,8 @@ const voiceOf = (req) => req.body.generation_config.speech_config[0].voice;
 
 beforeEach(() => { SCROLLS.length = 0; globalThis.CSS = { highlights: new Map() }; });
 afterEach(async () => {
+  // Stop the offscreen player the way the Stop button does: its progress ticker must not outlive the test.
+  for (const fn of globalThis.chrome?._registry?.offscreen ?? []) fn({ target: "offscreen", type: "stop" }, { id: "ext-id" }, () => {});
   for (const a of liveAudio) a.pause();
   liveAudio.length = 0;
   for (const src of liveSources) src.stop();
