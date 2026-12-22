@@ -43,7 +43,7 @@
     async function run() {
       document.getElementById("rows").replaceChildren();
       const t0 = performance.now();
-      const tts = await KokoroTTS.from_pretrained(MODEL_ID, { dtype: "q8", device: "wasm" });
+      const tts = await KokoroTTS.from_pretrained(MODEL_ID, new URLSearchParams(location.search).get("gpu") ? { dtype: "fp32", device: "webgpu" } : { dtype: "q8", device: "wasm" });
       log(`model loaded in ${Math.round(performance.now() - t0)} ms`);
       for (const voice of VOICES) {
         const row = document.createElement("tr");

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { localModelUrl, floatToPcm16, createSynth, SAMPLE_RATE, MODEL_ID } from "../src/kokoro-engine.js";
+import { localModelUrl, floatToPcm16, createSynth, pickBackend, SAMPLE_RATE, MODEL_ID } from "../src/kokoro-engine.js";
 import { speakThai, THAI_VOICE } from "../src/thai-tts.js";
 import { progressText, LOADING } from "../src/popup-state.js";
 
@@ -115,4 +115,9 @@ test("speakThai reports a voice error", () => {
 test("progress shows Loading voice... while the offline model loads", () => {
   assert.equal(progressText({ index: 0, total: 3, loading: true }, "playing"), LOADING);
   assert.equal(progressText({ index: 0, total: 3, loading: false }, "playing"), "Generating audio...");
+});
+
+test("pickBackend uses WebGPU fp32 when an adapter exists, else q8 on WASM", () => {
+  assert.deepEqual(pickBackend(true), { device: "webgpu", dtype: "fp32" });
+  assert.deepEqual(pickBackend(false), { device: "wasm", dtype: "q8" });
 });

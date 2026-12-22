@@ -10,6 +10,11 @@ export function localModelUrl(url, base) {
   return url.startsWith(HF_PREFIX) ? `${base}models/${MODEL_ID}/${url.slice(HF_PREFIX.length)}` : null;
 }
 
+// WebGPU fp32 when the browser has a GPU adapter (faster than real time); otherwise q8 on WASM.
+export function pickBackend(hasGpu) {
+  return hasGpu ? { device: "webgpu", dtype: "fp32" } : { device: "wasm", dtype: "q8" };
+}
+
 // Float samples in [-1, 1] to 16-bit little-endian PCM, the format pcm-queue plays.
 export function floatToPcm16(samples) {
   const out = new Uint8Array(samples.length * 2);

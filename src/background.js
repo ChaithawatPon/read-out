@@ -247,6 +247,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "pause": player.pause(); break;
       case "resume": player.resume(); break;
       case "stop": player.stop(); break;
+      case "warm": await toOffscreen({ type: "kokoro-warm", voice: message.voice }, { create: true }); break;
     }
     sendResponse({ ok: true });
   })().catch((error) => sendResponse({ ok: false, error: error.message || String(error) }));

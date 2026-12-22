@@ -155,3 +155,15 @@ test("play while running replaces the old run", () => {
   assert.ok(tts.calls.some((c) => c[0] === "stop"));
   assert.equal(tts.speaks.at(-1).text, "c0");
 });
+
+test("offline mode prefetches two sentences ahead; Gemini stays at one", () => {
+  const list = ["a", "b", "c", "d"].map((text) => ({ text, lang: "en" }));
+  const run = (engine) => {
+    const prefetched = [];
+    const tts = { speak() {}, prefetch: (item) => prefetched.push(item.text), stop() {} };
+    createPlayer(tts, () => {}).play(list, { voice: "v", rate: 1, engine });
+    return prefetched;
+  };
+  assert.deepEqual(run("offline"), ["b", "c"]);
+  assert.deepEqual(run("gemini"), ["b"]);
+});

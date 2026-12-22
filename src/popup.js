@@ -9,6 +9,7 @@ import {
   uiStatus,
   progressText,
   GENERATING,
+  LOADING,
 } from "./popup-state.js";
 import { voicesFor } from "./voices.js";
 
@@ -93,6 +94,7 @@ async function init() {
   refreshKeyState();
   render();
   chrome.runtime.sendMessage({ type: "status" }).then(showState, () => {});
+  if (settings.engine === "offline") { say(LOADING); chrome.runtime.sendMessage({ type: "warm", voice: settings.voice }).catch(() => {}); }
 }
 
 $("play").addEventListener("click", () => send("play"));
@@ -143,6 +145,7 @@ $("key-remove").addEventListener("click", async () => {
 
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type === "state") showState(msg);
+  if (msg?.type === "voice") say(msg.state === "ready" ? "Voice ready" : msg.error);
 });
 
 init();

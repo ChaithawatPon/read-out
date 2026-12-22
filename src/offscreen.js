@@ -2,7 +2,7 @@
 // Commands come from background.js with target "offscreen"; events go back as "audio-*" messages.
 // Two paths: streamed PCM (pcm-begin / pcm / pcm-end, Web Audio) and a whole file (speak, <audio>).
 import { createPcmQueue, fromBase64 } from "./pcm-queue.js";
-import { createSynth, localModelUrl, MODEL_ID } from "./kokoro-engine.js";
+import { createSynth, localModelUrl, pickBackend, MODEL_ID } from "./kokoro-engine.js";
 
 const audio = new Audio();
 const notify = (type, error) => chrome.runtime.sendMessage({ type, error }).catch(() => {});
@@ -38,10 +38,22 @@ async function loadKokoro() {
     const local = localModelUrl(url, base);
     return realFetch(local ?? input, init);
   };
-  return lib.KokoroTTS.from_pretrained(MODEL_ID, { dtype: "q8", device: "wasm" });
+  // shortcut: no WebGPU in this browser falls back to q8 WASM; a GPU that fails at load is not retried.
+  const hasGpu = Boolean(await navigator.gpu?.requestAdapter().catch(() => null));
+  return lib.KokoroTTS.from_pretrained(MODEL_ID, pickBackend(hasGpu));
 }
 const synth = createSynth({ load: loadKokoro, onLoading: () => notify("audio-loading") });
 let kokoroRun = 0; // stop bumps this; a sentence that finishes after a stop is dropped
+
+// Loads the model and runs one throwaway sentence so the first Play is fast; the popup hears the result.
+async function warmVoice(voice) {
+  try {
+    await synth.take("Ready.", voice, 1);
+    chrome.runtime.sendMessage({ type: "voice", state: "ready" }).catch(() => {});
+  } catch (e) {
+    chrome.runtime.sendMessage({ type: "voice", state: "error", error: e?.message || String(e) }).catch(() => {});
+  }
+}
 
 async function speakKokoro({ text, voice, speed, play }) {
   const run = ++kokoroRun;
@@ -66,6 +78,7 @@ chrome.runtime.onMessage.addListener((msg) => {
     case "pcm-cancel": queue?.cancel(); break;
     case "kokoro-speak": speakKokoro(msg); break;
     case "kokoro-prefetch": synth.prefetch(msg.text, msg.voice, msg.speed); break;
+    case "kokoro-warm": warmVoice(msg.voice); break;
     case "speak":
       audio.src = msg.src;
       audio.playbackRate = msg.rate;

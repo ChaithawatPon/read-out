@@ -13,10 +13,11 @@ rm -rf vendor && mkdir -p vendor
 cp node_modules/kokoro-js/dist/kokoro.web.js vendor/
 cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm vendor/
 
-# Model: quantized q8 ONNX, config and tokenizer, plus the five voices (nothing else).
+# Model: q8 ONNX (WASM fallback), fp32 ONNX (WebGPU), config and tokenizer, plus the five voices.
 DIR=models/$MODEL
 rm -rf models && mkdir -p "$DIR/onnx" "$DIR/voices"
 for f in config.json tokenizer.json tokenizer_config.json; do curl -sSfL -o "$DIR/$f" "$BASE/$f"; done
 curl -sSfL -o "$DIR/onnx/model_quantized.onnx" "$BASE/onnx/model_quantized.onnx"
+curl -sSfL -o "$DIR/onnx/model.onnx" "$BASE/onnx/model.onnx"  # fp32, used on WebGPU
 for v in $VOICES; do curl -sSfL -o "$DIR/voices/$v.bin" "$BASE/voices/$v.bin"; done
 echo "vendor/ and models/ ready"

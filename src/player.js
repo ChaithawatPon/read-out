@@ -44,8 +44,9 @@ export function createPlayer(tts, onState) {
             emit({ error: String(error) });
           },
         });
-        const next = chunks[index + 1]; // one sentence ahead, never more
-        if (next && tts.prefetch) tts.prefetch(next, { voice, rate, engine });
+        // Offline Kokoro buffers two sentences ahead (free); Gemini keeps one, to limit requests.
+        const ahead = engine === "offline" ? 2 : 1;
+        if (tts.prefetch) for (const next of chunks.slice(index + 1, index + 1 + ahead)) tts.prefetch(next, { voice, rate, engine });
       } catch (error) {
         if (id === runId) { status = "error"; emit({ error: error.message }); }
         break;
