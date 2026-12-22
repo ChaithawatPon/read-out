@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kokoro check</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #ffffff; --fg: #1b1b1f; --line: #8a8a94; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #1e1e22; --fg: #f2f2f5; --line: #8c8c96; } }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+    table { border-collapse: collapse; margin-top: 12px; }
+    th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; }
+    button { padding: 6px 12px; font: inherit; }
+    #log { white-space: pre-wrap; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Kokoro offline voices (manual check)</h1>
+  <p>Serve the repo root over http (for example <code>python3 -m http.server</code>) and open <code>test/manual/kokoro.html</code>. Uses only the local copies in <code>vendor/</code> and <code>models/</code>.</p>
+  <button id="run" type="button">Run</button>
+  <table>
+    <thead><tr><th>Voice</th><th>Generation (ms)</th><th>Audio (s)</th><th>Result</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div id="log" role="status"></div>
+
+  <script type="module">
+    import { KokoroTTS, env } from "../../vendor/kokoro.web.js";
+    import { localModelUrl, MODEL_ID } from "../../src/kokoro-engine.js";
+
+    const VOICES = ["af_heart", "af_bella", "af_nicole", "bf_emma", "am_michael"];
+    const SENTENCE = "The quick brown fox jumps over the lazy dog, and then it sleeps.";
+    const log = (text) => { document.getElementById("log").textContent += text + "\n"; };
+
+    // Same mapping as the extension: Hugging Face addresses point at the local copies.
+    env.wasmPaths = "../../vendor/";
+    const realFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = typeof input === "string" ? input : input.url;
+      return realFetch(localModelUrl(url, "../../") ?? input, init);
+    };
+
+    async function run() {
+      document.getElementById("rows").replaceChildren();
+      const t0 = performance.now();
+      const tts = await KokoroTTS.from_pretrained(MODEL_ID, { dtype: "q8", device: "wasm" });
+      log(`model loaded in ${Math.round(performance.now() - t0)} ms`);
+      for (const voice of VOICES) {
+        const row = document.createElement("tr");
+        const cells = [voice, "", "", ""].map((text) => { const td = document.createElement("td"); td.textContent = text; row.append(td); return td; });
+        document.getElementById("rows").append(row);
+        try {
+          const start = performance.now();
+          const out = await tts.generate(SENTENCE, { voice, speed: 1 });
+          cells[1].textContent = String(Math.round(performance.now() - start));
+          cells[2].textContent = (out.audio.length / out.sampling_rate).toFixed(2);
+          cells[3].textContent = "ok ";
+          const player = new Audio(URL.createObjectURL(out.toBlob())); // RawAudio.toBlob() makes a WAV
+          player.controls = true;
+          cells[3].append(player);
+        } catch (error) {
+          cells[3].textContent = `failed: ${error.message}`;
+          log(String(error.stack || error));
+        }
+      }
+      log("done");
+    }
+
+    document.getElementById("run").addEventListener("click", run);
+  </script>
+</body>
+</html>

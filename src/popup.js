@@ -1,6 +1,7 @@
 import {
   normalizeSettings,
   setVoice,
+  setEngine,
   isBadKeyError,
   keyPanel,
   clampRate,
@@ -9,7 +10,7 @@ import {
   progressText,
   GENERATING,
 } from "./popup-state.js";
-import { GEMINI_VOICES, voiceLabel } from "./voices.js";
+import { voicesFor } from "./voices.js";
 
 const $ = (id) => document.getElementById(id);
 const KEY_NAME = "geminiApiKey"; // chrome.storage.local, never synced, never shown back
@@ -33,7 +34,7 @@ function say(text) {
 function send(type) {
   if (type === "play") say(GENERATING); // immediate feedback, before the first sentence arrives
   return chrome.runtime
-    .sendMessage({ type, voice: settings.voice, rate: settings.rate })
+    .sendMessage({ type, engine: settings.engine, voice: settings.voice, rate: settings.rate })
     .then((res) => {
       if (res && res.ok === false) showError(res.error);
     }, () => say("Could not reach the reader. Reload the page and try again."));
@@ -43,18 +44,19 @@ function saveSettings() {
   chrome.storage.sync.set({ settings });
 }
 
-// One menu for every sentence, Thai or English, listing the official Gemini voices.
+// One menu per engine: Kokoro voices offline, the five Gemini voices with a key.
 function fillVoices() {
-  $("voice").replaceChildren(...GEMINI_VOICES.map((v) => {
+  $("voice").replaceChildren(...voicesFor(settings.engine).map((v) => {
     const option = document.createElement("option");
     option.value = v.name;
-    option.textContent = voiceLabel(v);
+    option.textContent = v.label;
     return option;
   }));
   $("voice").value = settings.voice;
 }
 
 async function refreshKeyState() {
+  $("key-section").hidden = settings.engine !== "gemini"; // the whole key box is Gemini-only
   const saved = Boolean((await chrome.storage.local.get(KEY_NAME))[KEY_NAME]);
   const view = keyPanel({ saved, editing: keyEditing });
   $("key-form").hidden = view.formHidden;
@@ -86,6 +88,7 @@ async function init() {
   const stored = await chrome.storage.sync.get("settings");
   settings = normalizeSettings(stored.settings);
   showRate();
+  $("engine").value = settings.engine;
   fillVoices();
   refreshKeyState();
   render();
@@ -95,6 +98,13 @@ async function init() {
 $("play").addEventListener("click", () => send("play"));
 $("pause").addEventListener("click", () => send(status === "paused" ? "resume" : "pause"));
 $("stop").addEventListener("click", () => send("stop"));
+
+$("engine").addEventListener("change", (e) => {
+  settings = setEngine(settings, e.target.value);
+  saveSettings();
+  fillVoices();
+  refreshKeyState();
+});
 
 $("voice").addEventListener("change", (e) => {
   settings = setVoice(settings, e.target.value);

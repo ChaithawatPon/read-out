@@ -240,6 +240,14 @@ function makeChrome(env) {
   }
   const chrome = {
     _registry: registry, _events: events,
+    // Offline Thai goes through chrome.tts: start, then end, a few ms later.
+    tts: {
+      speak: (text, opts) => {
+        env.thai.push({ text, voiceName: opts.voiceName, lang: opts.lang });
+        setTimeout(() => { opts.onEvent({ type: "start" }); setTimeout(() => opts.onEvent({ type: "end" }), 2); }, 1);
+      },
+      stop: () => {}, pause: () => {}, resume: () => {},
+    },
     runtime: {
       id: "ext-id",
       getURL: (p) => url(p),
@@ -313,9 +321,9 @@ async function openPopup(env) {
 }
 function newEnv(pageDoc) {
   const env = {
-    registering: null, menus: [], requests: [], heard: [], rates: [], playCount: 0, sources: [],
+    registering: null, menus: [], requests: [], heard: [], thai: [], rates: [], playCount: 0, sources: [],
     duration: 15, offscreenOpen: false,
-    sync: {}, local: { geminiApiKey: "test-key-123" }, session: {}, failInject: null,
+    sync: { settings: { engine: "gemini", voice: "Kore", rate: 1 } }, local: { geminiApiKey: "test-key-123" }, session: {}, failInject: null,
     activeTab: { id: 7, url: "https://example.test/" },
     page: pageDoc,
     window: { getSelection: () => ({ isCollapsed: !pageDoc.selection, toString: () => (pageDoc.selection ? rangeText(pageDoc.selection) : ""), getRangeAt: () => pageDoc.selection }) },
@@ -353,7 +361,7 @@ test("English page: highlights each sentence as its audio starts, clears at the 
 test("Thai page: Thai sentences use the saved Thai voice and highlight the sentence being heard", async () => {
   const page = makePage(el("p", {}, "ฉันชอบกินข้าวผัดมาก ราคาไม่แพง. วันนี้อากาศดี."));
   const env = newEnv(page);
-  env.sync.settings = { voice: "Puck", rate: 1 };
+  env.sync.settings = { engine: "gemini", voice: "Puck", rate: 1 };
   await boot(env);
   const popup = await openPopup(env);
 
@@ -382,7 +390,7 @@ test("selection: reads only the selected text and highlights exactly that", asyn
 
 test("context menu reads with the saved voice and speed", async () => {
   const env = newEnv(makePage(el("p", {}, "Hello there friend.")));
-  env.sync.settings = { voice: "Puck", rate: 1.5 };
+  env.sync.settings = { engine: "gemini", voice: "Puck", rate: 1.5 };
   const chrome = await boot(env);
   await settle();
   for (const fn of chrome._events.menuClicked) fn({ menuItemId: "read-selection" }, env.activeTab);
@@ -431,7 +439,7 @@ test("popup has one Voice menu of the five chosen Gemini voices and saves the pi
   voice.value = "Puck";
   voice.dispatch("change");
   await waitFor(() => env.sync.settings?.voice === "Puck");
-  assert.deepEqual(env.sync.settings, { voice: "Puck", rate: 1 });
+  assert.deepEqual(env.sync.settings, { engine: "gemini", voice: "Puck", rate: 1 });
 });
 
 test("API key: saved to local storage only, never shown back, and removable", async () => {
@@ -531,12 +539,13 @@ test("extract: a line break separates words instead of gluing them", async () =>
   assert.deepEqual(out.map((b) => b.text), ["One Two."]);
 });
 
-test("manifest is valid for MV3: offscreen audio, Gemini host only, no chrome.tts", async () => {
+test("manifest is valid for MV3: offscreen audio, tts for Thai, Gemini host only, wasm allowed", async () => {
   const m = JSON.parse(readFileSync(abs("manifest.json"), "utf8"));
   assert.equal(m.manifest_version, 3);
   assert.equal(m.background.type, "module");
   assert.equal(m.background.service_worker, "src/background.js");
-  assert.deepEqual(m.permissions.sort(), ["activeTab", "contextMenus", "offscreen", "scripting", "storage"]);
+  assert.deepEqual(m.permissions.sort(), ["activeTab", "contextMenus", "offscreen", "scripting", "storage", "tts"]);
+  assert.match(m.content_security_policy.extension_pages, /'wasm-unsafe-eval'/);
   assert.deepEqual(m.host_permissions, ["https://generativelanguage.googleapis.com/*"]);
   assert.ok(m.web_accessible_resources.some((r) => r.resources.includes("src/extract.js")));
   assert.equal(m.action.default_popup, "popup.html");
@@ -557,6 +566,21 @@ test("stream error: that sentence falls back to the whole file and the page stil
   await waitFor(() => env.heard.length === 2 && popup.byId.play.disabled === false);
   assert.deepEqual(env.heard, ["First sentence here.", "Second one there."]);
   assert.ok(env.requests.length >= 2, "streamed request, then whole-file request per sentence");
+});
+
+test("offline engine (default, no key): Thai sentences go to chrome.tts as Kanya, never to Gemini", async () => {
+  const page = makePage(el("p", {}, "ฉันชอบกินข้าวผัดมาก ราคาไม่แพง. วันนี้อากาศดี."));
+  const env = newEnv(page);
+  env.sync.settings = { engine: "offline", voice: "af_heart", rate: 1 };
+  env.local = {};
+  await boot(env);
+  const popup = await openPopup(env);
+
+  click(popup, "play");
+  await waitFor(() => env.thai.length === 2 && popup.byId.play.disabled === false);
+  assert.ok(env.thai.every((t) => t.voiceName === "Kanya" && t.lang === "th-TH"));
+  assert.equal(env.requests.length, 0, "no Gemini request");
+  assert.equal(popup.byId.status.textContent, "");
 });
 
 test("Play shows Generating audio... at once, before any audio", async () => {

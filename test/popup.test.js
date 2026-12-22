@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GEMINI_VOICES, DEFAULT_VOICE, voiceLabel } from "../src/voices.js";
+import { GEMINI_VOICES, DEFAULT_VOICE, voiceLabel, voicesFor, defaultVoice } from "../src/voices.js";
 import {
   clampRate,
   normalizeSettings,
   setVoice,
+  setEngine,
+  speechRoute,
   buttonStates,
   uiStatus,
   RATE_MIN,
@@ -25,14 +27,14 @@ test("clampRate keeps speed between 0.8 and 2.0 and falls back to 1", () => {
 });
 
 test("normalizeSettings fills defaults and clamps speed", () => {
-  assert.deepEqual(normalizeSettings(undefined), { voice: "Kore", rate: 1 });
-  assert.deepEqual(normalizeSettings({ voice: "Puck", rate: 9 }), { voice: "Puck", rate: 2 });
-  assert.deepEqual(normalizeSettings({ voice: "Samantha", rate: 1 }), { voice: "Kore", rate: 1 }, "Mac voice names are not Gemini voices");
+  assert.deepEqual(normalizeSettings(undefined), { engine: "offline", voice: "af_heart", rate: 1 });
+  assert.deepEqual(normalizeSettings({ engine: "gemini", voice: "Puck", rate: 9 }), { engine: "gemini", voice: "Puck", rate: 2 });
+  assert.deepEqual(normalizeSettings({ engine: "offline", voice: "Puck", rate: 1 }), { engine: "offline", voice: "af_heart", rate: 1 }, "Gemini names are not Kokoro voices");
+  assert.deepEqual(normalizeSettings({ engine: "gemini", voice: "Samantha", rate: 1 }), { engine: "gemini", voice: "Kore", rate: 1 }, "Mac voice names are not Gemini voices");
 });
 
-test("normalizeSettings carries over an older English voice choice", () => {
-  assert.deepEqual(normalizeSettings({ voiceByLang: { en: "Puck", th: "Zephyr" }, rate: 1.2 }), { voice: "Puck", rate: 1.2 });
-  assert.deepEqual(normalizeSettings({ voiceByLang: { th: "Zephyr" } }), { voice: "Kore", rate: 1 });
+test("settings saved before the engine choice start on the offline engine", () => {
+  assert.deepEqual(normalizeSettings({ voice: "Puck", rate: 1.2 }), { engine: "offline", voice: "af_heart", rate: 1.2 });
 });
 
 test("setVoice changes the one voice and leaves the rest alone", () => {
@@ -84,10 +86,28 @@ test("the voice list is the five chosen Gemini voices with their styles, default
   assert.equal(DEFAULT_VOICE, "Kore");
 });
 
-test("a saved voice outside the five falls back to Kore", () => {
-  assert.deepEqual(normalizeSettings({ voice: "Zephyr", rate: 1 }), { voice: "Kore", rate: 1 });
-  assert.deepEqual(normalizeSettings({ voiceByLang: { en: "Zephyr" } }), { voice: "Kore", rate: 1 });
-  assert.deepEqual(normalizeSettings({ voice: "Aoede", rate: 1 }), { voice: "Aoede", rate: 1 });
+test("a saved voice outside the engine's menu falls back to that engine's default", () => {
+  assert.deepEqual(normalizeSettings({ engine: "gemini", voice: "Zephyr", rate: 1 }), { engine: "gemini", voice: "Kore", rate: 1 });
+  assert.deepEqual(normalizeSettings({ engine: "gemini", voice: "Aoede", rate: 1 }), { engine: "gemini", voice: "Aoede", rate: 1 });
+  assert.deepEqual(normalizeSettings({ engine: "offline", voice: "zf_xiaobei", rate: 1 }), { engine: "offline", voice: "af_heart", rate: 1 });
+});
+
+test("the offline menu is the five Kokoro voices, Heart by default", () => {
+  assert.deepEqual(voicesFor("offline").map((v) => v.label), ["Heart", "Bella", "Nicole", "Emma (British)", "Michael"]);
+  assert.deepEqual(voicesFor("offline").map((v) => v.name), ["af_heart", "af_bella", "af_nicole", "bf_emma", "am_michael"]);
+  assert.equal(defaultVoice("offline"), "af_heart");
+});
+
+test("switching engine picks that engine's default voice", () => {
+  assert.deepEqual(setEngine({ engine: "offline", voice: "am_michael", rate: 1.1 }, "gemini"), { engine: "gemini", voice: "Kore", rate: 1.1 });
+  assert.deepEqual(setEngine({ engine: "gemini", voice: "Puck", rate: 1 }, "offline"), { engine: "offline", voice: "af_heart", rate: 1 });
+});
+
+test("speechRoute: Gemini speaks all; offline speaks Thai with the system voice and the rest with Kokoro", () => {
+  assert.equal(speechRoute("gemini", { lang: "th" }), "gemini");
+  assert.equal(speechRoute("gemini", { lang: "en" }), "gemini");
+  assert.equal(speechRoute("offline", { lang: "th" }), "thai");
+  assert.equal(speechRoute("offline", { lang: "en" }), "kokoro");
 });
 
 test("only the bad-key message counts as a bad key", () => {

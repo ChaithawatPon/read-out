@@ -1,4 +1,4 @@
-// Queue player. tts is injected: speak(text, {item, voice, rate, onEnd, onError}), prefetch(text, voice)
+// Queue player. tts is injected: speak(text, {item, voice, rate, engine, onEnd, onError}), prefetch(item, {voice, rate, engine})
 // (optional), stop(), pause(), resume().
 // Every utterance callback carries its run id; anything from an older run is ignored.
 export function createPlayer(tts, onState) {
@@ -7,6 +7,7 @@ export function createPlayer(tts, onState) {
   let index = 0;
   let status = "idle";
   let voice;
+  let engine;
   let rate = 1;
   let busy = false;
   let again = false;
@@ -31,6 +32,7 @@ export function createPlayer(tts, onState) {
           item: chunk,
           voice,
           rate,
+          engine,
           onEnd: () => {
             if (id !== runId || current !== index) return;
             index++;
@@ -43,7 +45,7 @@ export function createPlayer(tts, onState) {
           },
         });
         const next = chunks[index + 1]; // one sentence ahead, never more
-        if (next && tts.prefetch) tts.prefetch(next.text, voice);
+        if (next && tts.prefetch) tts.prefetch(next, { voice, rate, engine });
       } catch (error) {
         if (id === runId) { status = "error"; emit({ error: error.message }); }
         break;
@@ -59,6 +61,7 @@ export function createPlayer(tts, onState) {
       chunks = list;
       index = 0;
       voice = options.voice;
+      engine = options.engine;
       rate = options.rate || 1;
       status = "speaking";
       pump(runId);

@@ -2,13 +2,14 @@
   "manifest_version": 3,
   "name": "Read Aloud",
   "version": "0.1.0",
-  "description": "Read the page or selected text aloud with Google Gemini voices.",
+  "description": "Read the page or selected text aloud: free offline voices (Kokoro), or Google Gemini voices with your own key.",
   "permissions": [
     "storage",
     "activeTab",
     "scripting",
     "contextMenus",
-    "offscreen"
+    "offscreen",
+    "tts"
   ],
   "background": {
     "service_worker": "src/background.js",
@@ -29,5 +30,8 @@
   ],
   "host_permissions": [
     "https://generativelanguage.googleapis.com/*"
-  ]
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
 }

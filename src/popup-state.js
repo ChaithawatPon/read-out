@@ -1,5 +1,5 @@
 // Pure popup logic: no DOM, no chrome.* calls, so node --test can run it.
-import { DEFAULT_VOICE, isGeminiVoice } from "./voices.js";
+import { defaultVoice, voicesFor } from "./voices.js";
 import { MESSAGES } from "./gemini.js";
 
 export const RATE_MIN = 0.8;
@@ -12,15 +12,29 @@ export function clampRate(rate) {
   return Math.min(RATE_MAX, Math.max(RATE_MIN, n));
 }
 
-// Older settings kept one voice per language; the English pick carries over.
+export const ENGINES = ["offline", "gemini"];
+
+// Settings without an engine (older versions) start on the offline engine.
 export function normalizeSettings(raw) {
-  const saved = isGeminiVoice(raw?.voice) ? raw.voice : raw?.voiceByLang?.en;
-  const voice = isGeminiVoice(saved) ? saved : DEFAULT_VOICE;
-  return { voice, rate: clampRate(raw?.rate) };
+  const engine = ENGINES.includes(raw?.engine) ? raw.engine : "offline";
+  const voice = voicesFor(engine).some((v) => v.name === raw?.voice) ? raw.voice : defaultVoice(engine);
+  return { engine, voice, rate: clampRate(raw?.rate) };
 }
 
 export function setVoice(settings, name) {
   return { ...settings, voice: name };
+}
+
+// Switching engine picks that engine's default voice (the two menus do not share names).
+export function setEngine(settings, engine) {
+  return { ...settings, engine, voice: defaultVoice(engine) };
+}
+
+// Which path speaks a sentence: Gemini for everything when chosen; offline Kokoro, except Thai
+// (Kokoro cannot speak Thai, so the system Thai voice does).
+export function speechRoute(engine, item) {
+  if (engine === "gemini") return "gemini";
+  return item?.lang === "th" ? "thai" : "kokoro";
 }
 
 // status is "idle" | "playing" | "paused".
@@ -45,8 +59,10 @@ export function uiStatus(playerStatus) {
 // Status line while reading. Before the first audio arrives it says so; after, it shows the measured
 // time to first audio in ms so the owner can read the real number.
 export const GENERATING = "Generating audio...";
+export const LOADING = "Loading voice...";
 export function progressText(msg, status) {
   if (status === "idle" || !(msg.total > 0)) return "";
+  if (msg.loading) return LOADING;
   const where = `${status === "paused" ? "Paused" : "Reading"} ${msg.index + 1} of ${msg.total}`;
   if (msg.ttfaMs == null) return status === "paused" ? where : GENERATING;
   return `${where} · first audio ${msg.ttfaMs} ms`;
