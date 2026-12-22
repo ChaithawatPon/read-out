@@ -1,6 +1,8 @@
 import {
   normalizeSettings,
   setVoice,
+  isBadKeyError,
+  keyPanel,
   clampRate,
   buttonStates,
   uiStatus,
@@ -14,6 +16,7 @@ const KEY_NAME = "geminiApiKey"; // chrome.storage.local, never synced, never sh
 
 let settings = normalizeSettings();
 let status = "idle";
+let keyEditing = false; // true after "Change key" or a rejected key, until the key is saved
 
 function render() {
   const s = buttonStates(status);
@@ -32,7 +35,7 @@ function send(type) {
   return chrome.runtime
     .sendMessage({ type, voice: settings.voice, rate: settings.rate })
     .then((res) => {
-      if (res && res.ok === false) say(res.error);
+      if (res && res.ok === false) showError(res.error);
     }, () => say("Could not reach the reader. Reload the page and try again."));
 }
 
@@ -53,14 +56,22 @@ function fillVoices() {
 
 async function refreshKeyState() {
   const saved = Boolean((await chrome.storage.local.get(KEY_NAME))[KEY_NAME]);
-  $("key-status").textContent = saved ? "Key saved" : "No key saved";
-  $("key-remove").disabled = !saved;
+  const view = keyPanel({ saved, editing: keyEditing });
+  $("key-form").hidden = view.formHidden;
+  $("key-change-row").hidden = view.changeHidden;
+  $("key-status").textContent = view.statusText;
+  $("key-remove").disabled = view.removeDisabled;
+}
+
+function showError(error) {
+  say(error);
+  if (isBadKeyError(error)) { keyEditing = true; refreshKeyState(); }
 }
 
 // Shows the playback state the background reports (also used when the popup reopens mid-read).
 function showState(msg) {
   status = uiStatus(msg.status);
-  if (msg.error) say(msg.error);
+  if (msg.error) showError(msg.error);
   else say(progressText(msg, status));
   render();
 }
@@ -102,12 +113,20 @@ $("key-save").addEventListener("click", async () => {
   if (!key) return say("Paste a Gemini API key first.");
   await chrome.storage.local.set({ [KEY_NAME]: key });
   input.value = "";
+  keyEditing = false;
   say("Key saved.");
   refreshKeyState();
 });
 
+$("key-change").addEventListener("click", async () => {
+  keyEditing = true;
+  await refreshKeyState();
+  $("api-key").focus();
+});
+
 $("key-remove").addEventListener("click", async () => {
   await chrome.storage.local.remove(KEY_NAME);
+  keyEditing = false;
   say("Key removed.");
   refreshKeyState();
 });

@@ -1,5 +1,6 @@
 // Pure popup logic: no DOM, no chrome.* calls, so node --test can run it.
 import { DEFAULT_VOICE, isGeminiVoice } from "./voices.js";
+import { MESSAGES } from "./gemini.js";
 
 export const RATE_MIN = 0.8;
 export const RATE_MAX = 2;
@@ -49,4 +50,18 @@ export function progressText(msg, status) {
   const where = `${status === "paused" ? "Paused" : "Reading"} ${msg.index + 1} of ${msg.total}`;
   if (msg.ttfaMs == null) return status === "paused" ? where : GENERATING;
   return `${where} · first audio ${msg.ttfaMs} ms`;
+}
+
+// A playback error that means the saved key was rejected: the popup shows the key form again.
+export const isBadKeyError = (message) => message === MESSAGES.badKey;
+
+// With a key saved the form hides and only "Change key" shows; Change key reveals the form (Remove included).
+export function keyPanel({ saved, editing }) {
+  const showForm = !saved || editing;
+  return {
+    formHidden: !showForm,
+    changeHidden: showForm,
+    statusText: saved ? "Key saved" : "No key saved",
+    removeDisabled: !saved,
+  };
 }

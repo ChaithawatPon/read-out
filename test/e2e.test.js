@@ -96,6 +96,7 @@ class Ctl {
   append(...n) { this.children.push(...n); }
   replaceChildren(...n) { this.children = [...n]; }
   setAttribute(k, v) { this.attrs[k] = v; }
+  focus() {}
   get childElementCount() { return this.children.length; }
   get options() { const flat = (xs) => xs.flatMap((c) => (c.tagName === "OPTGROUP" ? flat(c.children) : [c])); return flat(this.children).filter((c) => c.tagName === "OPTION"); }
 }
@@ -416,15 +417,15 @@ test("reopened popup asks for the current state and shows Pause and Stop", async
   assert.match(reopened.byId.status.textContent, /^Reading 1 of 2 · first audio \d+ ms$/);
 });
 
-test("popup has one Voice menu of the 30 Gemini voices and saves the pick", async () => {
+test("popup has one Voice menu of the five chosen Gemini voices and saves the pick", async () => {
   const env = newEnv(makePage(el("p", {}, "Hi.")));
   await boot(env);
   const popup = await openPopup(env);
   const voice = popup.byId.voice;
-  assert.equal(voice.options.length, 30);
+  assert.deepEqual(voice.options.map((o) => o.textContent), [
+    "Kore - Firm", "Sulafat - Warm", "Charon - Informative", "Puck - Upbeat", "Aoede - Breezy",
+  ]);
   assert.equal(voice.value, "Kore");
-  assert.ok(!voice.options.some((o) => /Samantha|Kanya|Daniel/.test(o.textContent)), "no Mac voices");
-  assert.equal(voice.options[0].textContent, "Zephyr - Bright");
   assert.equal(popup.byId["voice-th"], undefined, "no Thai menu");
 
   voice.value = "Puck";
@@ -448,6 +449,27 @@ test("API key: saved to local storage only, never shown back, and removable", as
   click(popup, "key-remove");
   await waitFor(() => popup.byId["key-status"].textContent === "No key saved");
   assert.equal(env.local.geminiApiKey, undefined);
+});
+
+test("saved key: the form is hidden, Change key reveals it with Remove, and a bad key reveals it again", async () => {
+  const { MESSAGES } = await import(url("src/gemini.js"));
+  const env = newEnv(makePage(el("p", {}, "Hi.")));
+  const chrome = await boot(env);
+  const popup = await openPopup(env);
+  await waitFor(() => popup.byId["key-change-row"].hidden === false);
+  assert.equal(popup.byId["key-form"].hidden, true, "key form hidden while a key is saved");
+  assert.equal(popup.byId["key-change-row"].hidden, false);
+  assert.equal(popup.byId["key-remove"].disabled, false);
+  click(popup, "key-change");
+  await waitFor(() => popup.byId["key-form"].hidden === false);
+  assert.equal(popup.byId["key-change-row"].hidden, true);
+  assert.equal(popup.byId["key-remove"].disabled, false, "Remove available after Change key");
+  const reopened = await openPopup(env);
+  await waitFor(() => reopened.byId["key-change-row"].hidden === false);
+  assert.equal(reopened.byId["key-form"].hidden, true);
+  for (const fn of chrome._registry.popup) fn({ type: "state", status: "error", index: 0, total: 1, error: MESSAGES.badKey });
+  await waitFor(() => reopened.byId["key-form"].hidden === false);
+  assert.equal(reopened.byId["key-change-row"].hidden, true);
 });
 
 test("a start that fails (restricted page) shows the reason in the popup", async () => {

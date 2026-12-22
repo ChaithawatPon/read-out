@@ -71,6 +71,8 @@
     .key-row { margin: 8px 0 0; }
     .note { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
     #status { min-height: 1.4em; margin: 0; color: var(--muted); }
+    [hidden] { display: none !important; }
+    .small { flex: none; padding: 4px 10px; }
     .sr-only {
       position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);
     }
@@ -95,13 +97,17 @@
     <input id="rate" type="range" min="0.8" max="2" step="0.1" value="1">
   </div>
 
-  <div class="field">
-    <label for="api-key">Gemini API key <span id="key-status"></span></label>
+  <div class="field" id="key-form">
+    <label for="api-key">Gemini API key</label>
+    <p id="key-status" class="note"></p>
     <input id="api-key" type="password" autocomplete="off" spellcheck="false">
     <div class="row key-row">
       <button id="key-save" type="button">Save key</button>
       <button id="key-remove" type="button" disabled>Remove</button>
     </div>
+  </div>
+  <div class="row key-row" id="key-change-row" hidden>
+    <button id="key-change" class="small" type="button" aria-controls="key-form">Change key</button>
   </div>
 
   <p class="note">Page text is sent to Google to make the speech.</p>

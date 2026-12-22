@@ -9,7 +9,10 @@ import {
   uiStatus,
   RATE_MIN,
   RATE_MAX,
+  isBadKeyError,
+  keyPanel,
 } from "../src/popup-state.js";
+import { MESSAGES } from "../src/gemini.js";
 
 test("clampRate keeps speed between 0.8 and 2.0 and falls back to 1", () => {
   assert.equal(RATE_MIN, 0.8);
@@ -74,12 +77,41 @@ test("uiStatus maps player statuses to the three UI states", () => {
   assert.equal(uiStatus("idle"), "idle");
 });
 
-test("the voice list is the 30 official Gemini voices, default Kore", () => {
-  assert.equal(GEMINI_VOICES.length, 30);
+test("the voice list is the five chosen Gemini voices with their styles, default Kore", () => {
+  assert.deepEqual(GEMINI_VOICES.map(voiceLabel), [
+    "Kore - Firm", "Sulafat - Warm", "Charon - Informative", "Puck - Upbeat", "Aoede - Breezy",
+  ]);
   assert.equal(DEFAULT_VOICE, "Kore");
-  assert.ok(GEMINI_VOICES.some((v) => v.name === "Kore" && v.style === "Firm"));
-  assert.equal(voiceLabel({ name: "Puck", style: "Upbeat" }), "Puck - Upbeat");
-  assert.equal(new Set(GEMINI_VOICES.map((v) => v.name)).size, 30, "no duplicate names");
+});
+
+test("a saved voice outside the five falls back to Kore", () => {
+  assert.deepEqual(normalizeSettings({ voice: "Zephyr", rate: 1 }), { voice: "Kore", rate: 1 });
+  assert.deepEqual(normalizeSettings({ voiceByLang: { en: "Zephyr" } }), { voice: "Kore", rate: 1 });
+  assert.deepEqual(normalizeSettings({ voice: "Aoede", rate: 1 }), { voice: "Aoede", rate: 1 });
+});
+
+test("only the bad-key message counts as a bad key", () => {
+  assert.equal(isBadKeyError(MESSAGES.badKey), true);
+  assert.equal(isBadKeyError(MESSAGES.quota), false);
+  assert.equal(isBadKeyError(undefined), false);
+});
+
+test("keyPanel: no key shows the form and hides Change key", () => {
+  assert.deepEqual(keyPanel({ saved: false, editing: false }), {
+    formHidden: false, changeHidden: true, statusText: "No key saved", removeDisabled: true,
+  });
+});
+
+test("keyPanel: saved key hides the form and shows only Change key", () => {
+  assert.deepEqual(keyPanel({ saved: true, editing: false }), {
+    formHidden: true, changeHidden: false, statusText: "Key saved", removeDisabled: false,
+  });
+});
+
+test("keyPanel: Change key reveals the form with Remove available", () => {
+  assert.deepEqual(keyPanel({ saved: true, editing: true }), {
+    formHidden: false, changeHidden: true, statusText: "Key saved", removeDisabled: false,
+  });
 });
 
 import { progressText, GENERATING } from "../src/popup-state.js";
