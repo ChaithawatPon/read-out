@@ -1,16 +1,17 @@
 import {
-  filterVoices,
   normalizeSettings,
   setVoice,
   clampRate,
   buttonStates,
   uiStatus,
   voiceValue,
+  voiceFor,
   parseVoiceValue,
 } from "./popup-state.js";
+import { GEMINI_VOICES, voiceLabel } from "./voices.js";
 
 const $ = (id) => document.getElementById(id);
-const LANG_LABEL = { th: "Thai", en: "English" };
+const KEY_NAME = "geminiApiKey"; // chrome.storage.local, never synced, never shown back
 
 let settings = normalizeSettings();
 let status = "idle";
@@ -31,7 +32,7 @@ function send(type) {
   return chrome.runtime
     .sendMessage({ type, voiceByLang: settings.voiceByLang, rate: settings.rate })
     .then((res) => {
-      if (res && res.ok === false) say(`Could not read this page: ${res.error}`);
+      if (res && res.ok === false) say(res.error);
     }, () => say("Could not reach the reader. Reload the page and try again."));
 }
 
@@ -39,44 +40,32 @@ function saveSettings() {
   chrome.storage.sync.set({ settings });
 }
 
-// chrome.tts lists the voices it will actually use; speechSynthesis may name them differently.
-async function ttsVoices() {
-  const all = await chrome.tts.getVoices();
-  return filterVoices(all.map((v) => ({ name: v.voiceName, lang: v.lang })));
-}
-
-// One dropdown per language: a Thai page needs a Thai voice and an English page an English one.
-function fillVoices(voices) {
+// One dropdown per language, each listing the official Gemini voices.
+function fillVoices() {
   for (const lang of ["en", "th"]) {
     const select = $(`voice-${lang}`);
-    const own = voices.filter((x) => x.lang === lang);
-    select.replaceChildren();
-    if (!own.length) {
-      const none = document.createElement("option");
-      none.textContent = `No ${LANG_LABEL[lang]} voice found`;
-      none.disabled = true;
-      select.append(none);
-      continue;
-    }
-    for (const v of own) {
+    select.replaceChildren(...GEMINI_VOICES.map((v) => {
       const option = document.createElement("option");
-      option.value = voiceValue(v.lang, v.name);
-      option.textContent = v.name;
-      select.append(option);
-    }
-    if (!own.some((v) => v.name === settings.voiceByLang[lang])) {
-      settings = setVoice(settings, lang, own[0].name); // show and remember the voice actually in use
-      saveSettings();
-    }
-    select.value = voiceValue(lang, settings.voiceByLang[lang]);
+      option.value = voiceValue(lang, v.name);
+      option.textContent = voiceLabel(v);
+      return option;
+    }));
+    select.value = voiceValue(lang, voiceFor(settings, lang));
   }
+}
+
+async function refreshKeyState() {
+  const saved = Boolean((await chrome.storage.local.get(KEY_NAME))[KEY_NAME]);
+  $("key-status").textContent = saved ? "Key saved" : "No key saved";
+  $("key-remove").disabled = !saved;
 }
 
 // Shows the playback state the background reports (also used when the popup reopens mid-read).
 function showState(msg) {
   status = uiStatus(msg.status);
   const reading = status !== "idle" && msg.total > 0;
-  say(reading ? `${status === "paused" ? "Paused" : "Reading"} ${msg.index + 1} of ${msg.total}` : "");
+  if (msg.error) say(msg.error);
+  else say(reading ? `${status === "paused" ? "Paused" : "Reading"} ${msg.index + 1} of ${msg.total}` : "");
   render();
 }
 
@@ -90,7 +79,8 @@ async function init() {
   const stored = await chrome.storage.sync.get("settings");
   settings = normalizeSettings(stored.settings);
   showRate();
-  fillVoices(await ttsVoices());
+  fillVoices();
+  refreshKeyState();
   render();
   chrome.runtime.sendMessage({ type: "status" }).then(showState, () => {});
 }
@@ -112,6 +102,22 @@ $("rate").addEventListener("input", (e) => {
   settings = { ...settings, rate: clampRate(e.target.value) };
   showRate();
   saveSettings();
+});
+
+$("key-save").addEventListener("click", async () => {
+  const input = $("api-key");
+  const key = input.value.trim();
+  if (!key) return say("Paste a Gemini API key first.");
+  await chrome.storage.local.set({ [KEY_NAME]: key });
+  input.value = "";
+  say("Key saved.");
+  refreshKeyState();
+});
+
+$("key-remove").addEventListener("click", async () => {
+  await chrome.storage.local.remove(KEY_NAME);
+  say("Key removed.");
+  refreshKeyState();
 });
 
 chrome.runtime.onMessage.addListener((msg) => {

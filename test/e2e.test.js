@@ -1,5 +1,5 @@
-// End-to-end: the REAL background.js, content.js and popup.js run together against a fake
-// chrome.* and a small fake DOM. No browser. Each context gets its own registry of listeners.
+// End-to-end: the REAL background.js, offscreen.js, content.js and popup.js run together against a fake
+// chrome.*, a fake fetch (Gemini) and a fake <audio>. No browser, no network, no real API call.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -106,19 +106,71 @@ function makePopup() {
   return { getElementById: (id) => byId[id] ?? null, createElement: (tag) => new Ctl(tag, ""), byId };
 }
 
-// ---------- fake chrome ----------
+// ---------- fake chrome: messages, storage, offscreen document, fetch and audio ----------
+const liveAudio = []; // every fake <audio>; afterEach pauses them so no timer leaks into the next test
+const waitFor = async (fn, ms = 3000) => {
+  const t0 = Date.now();
+  while (!fn()) {
+    if (Date.now() - t0 > ms) throw new Error("timed out waiting for condition");
+    await new Promise((r) => setTimeout(r, 3));
+  }
+};
+
+function makeAudio(env) {
+  return class FakeAudio {
+    constructor() { this.src = ""; this.playbackRate = 1; this.paused = true; this.timer = null; this.listeners = {}; liveAudio.push(this); }
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+    emit(type) { for (const fn of this.listeners[type] ?? []) fn({ type }); }
+    play() {
+      if (!this.src) return Promise.reject(new Error("no source"));
+      return new Promise((resolve) => setImmediate(() => {
+        if (this.paused) { this.paused = false; env.playCount++; env.rates.push(this.playbackRate); this.emit("playing"); }
+        this.arm();
+        resolve();
+      }));
+    }
+    arm() {
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        this.paused = true;
+        env.heard.push(highlightText()); // what the page shows as the sentence ends
+        this.emit("ended");
+      }, env.duration);
+    }
+    pause() { clearTimeout(this.timer); this.timer = null; this.paused = true; }
+    load() {}
+    removeAttribute(name) { if (name === "src") this.src = ""; }
+  };
+}
+
+function makeFetch(env) {
+  return async (url, init) => {
+    env.requests.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(resolve, 5);
+      init.signal?.addEventListener("abort", () => {
+        clearTimeout(t);
+        reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+      });
+    });
+    return { ok: true, status: 200, json: async () => ({ steps: [{ type: "model_output", content: [{ type: "audio", data: "UklGRg==", mime_type: "audio/wav" }] }] }) };
+  };
+}
+
 function makeChrome(env) {
-  const registry = { background: [], popup: [], content: [] };
+  const registry = { background: [], popup: [], content: [], offscreen: [] };
   const events = { installed: [], menuClicked: [] };
   const area = (store) => ({
     async get(keys) {
       if (keys === undefined) return JSON.parse(JSON.stringify(store));
       const out = {};
       const list = typeof keys === "string" ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
-      for (const k of list) out[k] = k in store ? JSON.parse(JSON.stringify(store[k])) : typeof keys === "object" && !Array.isArray(keys) ? keys[k] : undefined;
+      for (const k of list) out[k] = k in store ? JSON.parse(JSON.stringify(store[k])) : undefined;
       return out;
     },
     async set(obj) { Object.assign(store, JSON.parse(JSON.stringify(obj))); },
+    async remove(keys) { for (const k of [].concat(keys)) delete store[k]; },
   });
   // Delivers a message to listeners; rejects when nobody is there, like Chrome does.
   function deliver(list, msg, sender) {
@@ -132,8 +184,14 @@ function makeChrome(env) {
       if (!async && !answered) resolve(undefined);
     });
   }
+  // Like runtime.sendMessage: "offscreen"-targeted messages go to the offscreen page, popup status to the popup.
+  const route = (msg) => (msg.target === "offscreen" ? registry.offscreen : msg.type === "state" ? registry.popup : registry.background);
   const sendToTab = (tabId, msg) => deliver(registry.content, msg, { tab: { id: tabId } });
-  const fire = (u, type, extra = {}) => u.opts.onEvent({ type, ...extra });
+  async function loadPage(path, slot) {
+    env.registering = slot;
+    await import(`${url(path)}?n=${++seq}`);
+    env.registering = null;
+  }
   const chrome = {
     _registry: registry, _events: events,
     runtime: {
@@ -141,7 +199,16 @@ function makeChrome(env) {
       getURL: (p) => url(p),
       onMessage: { addListener: (fn) => registry[env.registering].push(fn) },
       onInstalled: { addListener: (fn) => events.installed.push(fn) },
-      sendMessage: (msg) => deliver(msg.type === "state" ? registry.popup : registry.background, msg, { id: "ext-id" }),
+      sendMessage: (msg) => deliver(route(msg), msg, { id: "ext-id" }),
+    },
+    offscreen: {
+      hasDocument: async () => env.offscreenOpen,
+      createDocument: async () => {
+        if (env.offscreenOpen) throw new Error("Only a single offscreen document may be created.");
+        await new Promise((r) => setTimeout(r, 2)); // the page loads before the promise resolves
+        env.offscreenOpen = true;
+        await loadPage("src/offscreen.js", "offscreen");
+      },
     },
     contextMenus: {
       create: (o) => env.menus.push(o),
@@ -158,19 +225,9 @@ function makeChrome(env) {
         return [{ result: null }];
       },
     },
-    storage: { sync: area(env.sync), session: area(env.session) },
-    tts: {
-      speak(textIn, opts) { env.utterances.push({ text: textIn, opts, done: false }); },
-      stop() {
-        // Chrome reports the interrupted utterances asynchronously.
-        for (const u of env.utterances) if (!u.done) { u.done = true; setImmediate(() => fire(u, "interrupted")); }
-      },
-      pause() { env.calls.push("pause"); },
-      resume() { env.calls.push("resume"); },
-      getVoices: async () => env.voices, // real MV3 chrome.tts returns a promise
-    },
+    storage: { sync: area(env.sync), local: area(env.local), session: area(env.session) },
   };
-  function runContent(tabId) {
+  function runContent() {
     const src = readFileSync(abs("src/content.js"), "utf8");
     const contentChrome = {
       runtime: { getURL: (p) => url(p), onMessage: { addListener: (fn) => registry.content.push(fn) } },
@@ -178,13 +235,15 @@ function makeChrome(env) {
     const run = new Function("chrome", "document", "window", src);
     run(contentChrome, env.page, env.window);
   }
-  return { chrome, registry, events, fire };
+  return { chrome };
 }
 
-// Builds the three contexts with one shared fake chrome and reloads background and popup fresh.
+// Builds the three contexts with one shared fake chrome and reloads background fresh.
 async function boot(env) {
-  const { chrome, registry, events, fire } = makeChrome(env);
+  const { chrome } = makeChrome(env);
   globalThis.chrome = chrome;
+  globalThis.fetch = makeFetch(env);
+  globalThis.Audio = makeAudio(env);
   globalThis.NodeFilter = { SHOW_TEXT: 4 };
   globalThis.Node = { TEXT_NODE: 3, ELEMENT_NODE: 1 };
   globalThis.CSS = { highlights: new Map() };
@@ -193,8 +252,8 @@ async function boot(env) {
   env.registering = "background";
   await import(`${url("src/background.js")}?n=${++seq}`);
   env.registering = null;
-  for (const fn of events.installed) fn();
-  return { chrome, registry, events, fire };
+  for (const fn of chrome._events.installed) fn();
+  return chrome;
 }
 async function openPopup(env) {
   const popup = makePopup();
@@ -207,10 +266,10 @@ async function openPopup(env) {
 }
 function newEnv(pageDoc) {
   const env = {
-    registering: null, menus: [], utterances: [], calls: [],
-    sync: {}, session: {}, failInject: null,
+    registering: null, menus: [], requests: [], heard: [], rates: [], playCount: 0,
+    duration: 15, offscreenOpen: false,
+    sync: {}, local: { geminiApiKey: "test-key-123" }, session: {}, failInject: null,
     activeTab: { id: 7, url: "https://example.test/" },
-    voices: [{ voiceName: "Kanya", lang: "th-TH" }, { voiceName: "Samantha", lang: "en-US" }],
     page: pageDoc,
     window: { getSelection: () => ({ isCollapsed: !pageDoc.selection, toString: () => (pageDoc.selection ? rangeText(pageDoc.selection) : ""), getRangeAt: () => pageDoc.selection }) },
   };
@@ -218,55 +277,43 @@ function newEnv(pageDoc) {
 }
 const click = (popup, id) => popup.byId[id].dispatch("click");
 const highlightText = () => (globalThis.CSS.highlights.has("read-aloud") ? rangeText(globalThis.CSS.highlights.get("read-aloud").range) : null);
-const current = (env) => env.utterances.filter((u) => !u.done).at(-1);
-function endCurrent(env, fire) {
-  const u = current(env);
-  u.done = true;
-  fire(u, "end");
-  return settle();
-}
+const voiceOf = (req) => req.body.generation_config.speech_config[0].voice;
 
 beforeEach(() => { SCROLLS.length = 0; globalThis.CSS = { highlights: new Map() }; });
-afterEach(settle); // drain in-flight work so it cannot run into the next test's chrome global
+afterEach(async () => {
+  for (const a of liveAudio) a.pause();
+  liveAudio.length = 0;
+  await settle();
+});
 
 // ---------- tests ----------
 
-test("English page: play speaks title then sentences, highlights each, clears at the end", async () => {
+test("English page: highlights each sentence as its audio starts, clears at the end", async () => {
   const page = makePage(el("h1", {}, "Title"), el("p", {}, "First sentence here. Second one there."), el("p", {}, "Another paragraph."));
   const env = newEnv(page);
-  const { fire } = await boot(env);
+  await boot(env);
   const popup = await openPopup(env);
 
   click(popup, "play");
-  await settle();
-  assert.equal(env.utterances[0].text, "Title");
-  assert.equal(env.utterances[0].opts.lang, "en");
-  for (const want of ["First sentence here.", "Second one there.", "Another paragraph."]) {
-    await endCurrent(env, fire);
-    assert.equal(current(env).text, want);
-    assert.equal(highlightText(), want);
-  }
-  await endCurrent(env, fire);
-  assert.equal(highlightText(), null, "highlight removed when the run finishes");
+  await waitFor(() => env.heard.length === 4 && highlightText() === null && popup.byId.play.disabled === false);
+  assert.deepEqual(env.heard, ["Title", "First sentence here.", "Second one there.", "Another paragraph."]);
   assert.equal(popup.byId.stop.disabled, true);
-  assert.equal(popup.byId.play.disabled, false);
+  assert.ok(env.requests.every((r) => voiceOf(r) === "Kore"), "default voice");
 });
 
-test("Thai page: Thai chunks use the saved Thai voice and highlight the right sentence", async () => {
+test("Thai page: Thai sentences use the saved Thai voice and highlight the sentence being heard", async () => {
   const page = makePage(el("p", {}, "ฉันชอบกินข้าวผัดมาก ราคาไม่แพง. วันนี้อากาศดี."));
   const env = newEnv(page);
-  env.sync.settings = { voiceByLang: { th: "Kanya" }, rate: 1 };
-  const { fire } = await boot(env);
+  env.sync.settings = { voiceByLang: { th: "Puck" }, rate: 1 };
+  await boot(env);
   const popup = await openPopup(env);
 
   click(popup, "play");
-  await settle();
-  const first = env.utterances[0];
-  assert.equal(first.opts.lang, "th");
-  assert.equal(first.opts.voiceName, "Kanya");
-  await endCurrent(env, fire);
-  assert.equal(highlightText(), env.utterances[1].text);
-  assert.ok(env.utterances.length >= 2);
+  await waitFor(() => env.heard.length >= 2);
+  const thai = env.requests.filter((r) => /[\u0E00-\u0E7F]/.test(r.body.input[0].content[0].text));
+  assert.ok(thai.length >= 2);
+  assert.ok(thai.every((r) => voiceOf(r) === "Puck"));
+  assert.equal(env.heard[0], thai[0].body.input[0].content[0].text);
 });
 
 test("selection: reads only the selected text and highlights exactly that", async () => {
@@ -275,60 +322,85 @@ test("selection: reads only the selected text and highlights exactly that", asyn
   const start = node.data.indexOf("Second");
   select(page, node, start, node, start + "Second one there.".length);
   const env = newEnv(page);
-  const { fire } = await boot(env);
+  await boot(env);
   const popup = await openPopup(env);
 
   click(popup, "play");
-  await settle();
-  assert.equal(env.utterances.length, 1);
-  assert.equal(env.utterances[0].text, "Second one there.");
-  assert.equal(highlightText(), "Second one there.");
-  await endCurrent(env, fire);
-  assert.equal(highlightText(), null);
+  await waitFor(() => env.heard.length === 1 && highlightText() === null);
+  assert.deepEqual(env.heard, ["Second one there."]);
+  assert.equal(env.requests.length, 1);
 });
 
 test("context menu reads with the saved voice and speed", async () => {
-  const page = makePage(el("p", {}, "Hello there friend."));
-  const env = newEnv(page);
-  env.sync.settings = { voiceByLang: { en: "Samantha" }, rate: 1.5 };
-  const { events } = await boot(env);
+  const env = newEnv(makePage(el("p", {}, "Hello there friend.")));
+  env.sync.settings = { voiceByLang: { en: "Puck" }, rate: 1.5 };
+  const chrome = await boot(env);
   await settle();
-  for (const fn of events.menuClicked) fn({ menuItemId: "read-selection", selectionText: "Hello" }, env.activeTab);
-  await settle();
-  assert.equal(env.utterances[0].opts.voiceName, "Samantha");
-  assert.equal(env.utterances[0].opts.rate, 1.5);
+  for (const fn of chrome._events.menuClicked) fn({ menuItemId: "read-selection" }, env.activeTab);
+  await waitFor(() => env.heard.length === 1);
+  assert.equal(voiceOf(env.requests[0]), "Puck");
+  assert.equal(env.rates[0], 1.5);
+});
+
+test("no API key: the popup says so and nothing is requested", async () => {
+  const env = newEnv(makePage(el("p", {}, "Hi there.")));
+  env.local = {};
+  await boot(env);
+  const popup = await openPopup(env);
+  click(popup, "play");
+  await waitFor(() => popup.byId.status.textContent.startsWith("No Gemini API key"));
+  assert.equal(env.requests.length, 0);
 });
 
 test("reopened popup asks for the current state and shows Pause and Stop", async () => {
-  const page = makePage(el("p", {}, "Hello there friend. Bye now."));
-  const env = newEnv(page);
+  const env = newEnv(makePage(el("p", {}, "Hello there friend. Bye now.")));
+  env.duration = 400;
   await boot(env);
   const first = await openPopup(env);
   click(first, "play");
-  await settle();
+  await waitFor(() => env.playCount >= 1);
 
   const reopened = await openPopup(env);
+  await waitFor(() => reopened.byId.pause.disabled === false);
   assert.equal(reopened.byId.play.disabled, true);
-  assert.equal(reopened.byId.pause.disabled, false);
   assert.equal(reopened.byId.stop.disabled, false);
   assert.match(reopened.byId.status.textContent, /Reading 1 of 2/);
 });
 
-test("popup has a Thai and an English voice dropdown and saves both", async () => {
+test("popup has a Thai and an English menu of the 30 Gemini voices and saves both", async () => {
   const env = newEnv(makePage(el("p", {}, "Hi.")));
   await boot(env);
   const popup = await openPopup(env);
   const th = popup.byId["voice-th"], en = popup.byId["voice-en"];
-  assert.ok(th && en, "one dropdown per language");
-  assert.deepEqual(th.options.map((o) => o.textContent), ["Kanya"]);
-  assert.deepEqual(en.options.map((o) => o.textContent), ["Samantha"]);
+  assert.equal(th.options.length, 30);
+  assert.equal(en.options.length, 30);
+  assert.equal(th.value, "th|Kore");
+  assert.ok(!th.options.some((o) => /Samantha|Kanya|Daniel/.test(o.textContent)), "no Mac voices");
+  assert.equal(th.options[0].textContent, "Zephyr - Bright");
 
-  en.value = "en|Samantha";
+  en.value = "en|Puck";
   en.dispatch("change");
-  th.value = "th|Kanya";
+  th.value = "th|Zephyr";
   th.dispatch("change");
-  await settle();
-  assert.deepEqual(env.sync.settings.voiceByLang, { en: "Samantha", th: "Kanya" });
+  await waitFor(() => env.sync.settings?.voiceByLang?.th === "Zephyr");
+  assert.deepEqual(env.sync.settings.voiceByLang, { en: "Puck", th: "Zephyr" });
+});
+
+test("API key: saved to local storage only, never shown back, and removable", async () => {
+  const env = newEnv(makePage(el("p", {}, "Hi.")));
+  env.local = {};
+  await boot(env);
+  const popup = await openPopup(env);
+  assert.equal(popup.byId["key-status"].textContent, "No key saved");
+  popup.byId["api-key"].value = "  AIza-secret  ";
+  click(popup, "key-save");
+  await waitFor(() => popup.byId["key-status"].textContent === "Key saved");
+  assert.equal(env.local.geminiApiKey, "AIza-secret");
+  assert.equal(popup.byId["api-key"].value, "");
+  assert.ok(!JSON.stringify(env.sync).includes("AIza"), "never synced");
+  click(popup, "key-remove");
+  await waitFor(() => popup.byId["key-status"].textContent === "No key saved");
+  assert.equal(env.local.geminiApiKey, undefined);
 });
 
 test("a start that fails (restricted page) shows the reason in the popup", async () => {
@@ -337,53 +409,46 @@ test("a start that fails (restricted page) shows the reason in the popup", async
   await boot(env);
   const popup = await openPopup(env);
   click(popup, "play");
-  await settle();
-  assert.match(popup.byId.status.textContent, /Cannot access|could not|Could not/i);
+  await waitFor(() => /Cannot access/.test(popup.byId.status.textContent));
 });
 
-test("stop halts speech, clears the highlight and returns the popup to idle", async () => {
-  const page = makePage(el("p", {}, "Hello there friend. Bye now."));
-  const env = newEnv(page);
+test("stop halts speech within the second, clears the highlight and returns the popup to idle", async () => {
+  const env = newEnv(makePage(el("p", {}, "Hello there friend. Bye now.")));
+  env.duration = 300;
   await boot(env);
   const popup = await openPopup(env);
   click(popup, "play");
-  await settle();
-  assert.notEqual(highlightText(), null);
+  await waitFor(() => highlightText() !== null);
+  const t0 = Date.now();
   click(popup, "stop");
-  await settle();
-  assert.equal(highlightText(), null);
-  assert.equal(popup.byId.play.disabled, false);
+  await waitFor(() => highlightText() === null && popup.byId.play.disabled === false);
+  assert.ok(Date.now() - t0 < 1000);
   assert.equal(popup.byId.stop.disabled, true);
+  await settle();
+  assert.equal(env.heard.length, 0, "the cut sentence never reports its end");
 });
 
-test("a stale end event from an earlier run does not advance the new run", async () => {
-  const page = makePage(el("p", {}, "Alpha one. Beta two."));
-  const env = newEnv(page);
-  const { fire } = await boot(env);
+test("replaying while a run is going: the old run's audio never advances the new run", async () => {
+  const env = newEnv(makePage(el("p", {}, "Alpha one. Beta two.")));
+  env.duration = 300;
+  await boot(env);
   const popup = await openPopup(env);
   click(popup, "play");
-  await settle();
-  const old = current(env);
+  await waitFor(() => env.playCount >= 1);
+  env.duration = 15;
   click(popup, "play");
-  await settle();
-  const before = env.utterances.length;
-  fire(old, "end");
-  await settle();
-  assert.equal(env.utterances.length, before, "old run's end must not start another utterance");
+  await waitFor(() => env.heard.length === 2 && popup.byId.play.disabled === false);
+  assert.deepEqual(env.heard, ["Alpha one.", "Beta two."]);
 });
 
-test("popup closed: state updates are dropped quietly and playback still runs", async () => {
-  const page = makePage(el("p", {}, "Alpha one. Beta two."));
-  const env = newEnv(page);
-  const { registry, fire } = await boot(env);
-  registry.popup.length = 0; // popup closed
+test("popup closed: playback still runs to the end", async () => {
+  const env = newEnv(makePage(el("p", {}, "Alpha one. Beta two.")));
+  const chrome = await boot(env);
   const popup = await openPopup(env);
-  registry.popup.length = 0;
+  chrome._registry.popup.length = 0; // popup closed
   click(popup, "play");
-  await settle();
-  assert.notEqual(highlightText(), null);
-  await endCurrent(env, fire);
-  assert.equal(highlightText(), "Beta two.");
+  await waitFor(() => env.heard.length === 2);
+  assert.deepEqual(env.heard, ["Alpha one.", "Beta two."]);
 });
 
 test("a finished run (player status done) shows the popup as idle, not playing", async () => {
@@ -397,13 +462,17 @@ test("extract: a line break separates words instead of gluing them", async () =>
   assert.deepEqual(out.map((b) => b.text), ["One Two."]);
 });
 
-test("manifest is valid for MV3: module service worker, known permissions, web accessible extract.js", async () => {
+test("manifest is valid for MV3: offscreen audio, Gemini host only, no chrome.tts", async () => {
   const m = JSON.parse(readFileSync(abs("manifest.json"), "utf8"));
   assert.equal(m.manifest_version, 3);
   assert.equal(m.background.type, "module");
   assert.equal(m.background.service_worker, "src/background.js");
-  const known = new Set(["tts", "storage", "activeTab", "scripting", "contextMenus"]);
-  for (const p of m.permissions) assert.ok(known.has(p), `unknown permission ${p}`);
+  assert.deepEqual(m.permissions.sort(), ["activeTab", "contextMenus", "offscreen", "scripting", "storage"]);
+  assert.deepEqual(m.host_permissions, ["https://generativelanguage.googleapis.com/*"]);
   assert.ok(m.web_accessible_resources.some((r) => r.resources.includes("src/extract.js")));
   assert.equal(m.action.default_popup, "popup.html");
+});
+
+test("popup tells the user page text goes to Google", () => {
+  assert.match(readFileSync(abs("popup.html"), "utf8"), /Page text is sent to Google/);
 });

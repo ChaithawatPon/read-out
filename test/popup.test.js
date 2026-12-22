@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { GEMINI_VOICES, DEFAULT_VOICE, voiceLabel } from "../src/voices.js";
 import {
-  filterVoices,
+  voiceFor,
   clampRate,
   normalizeSettings,
   setVoice,
@@ -12,26 +13,6 @@ import {
   RATE_MIN,
   RATE_MAX,
 } from "../src/popup-state.js";
-
-test("filterVoices keeps only Thai and English voices and tags their language", () => {
-  const voices = [
-    { name: "Kanya", lang: "th-TH" },
-    { name: "Samantha", lang: "en-US" },
-    { name: "Kyoko", lang: "ja-JP" },
-    { name: "Daniel", lang: "en-GB" },
-    { name: "Thai Lang", lang: "thx" },
-  ];
-  assert.deepEqual(filterVoices(voices), [
-    { name: "Kanya", lang: "th" },
-    { name: "Samantha", lang: "en" },
-    { name: "Daniel", lang: "en" },
-    { name: "Thai Lang", lang: "th" },
-  ]);
-});
-
-test("filterVoices returns empty list for no voices", () => {
-  assert.deepEqual(filterVoices([]), []);
-});
 
 test("clampRate keeps speed between 0.8 and 2.0 and falls back to 1", () => {
   assert.equal(RATE_MIN, 0.8);
@@ -101,4 +82,18 @@ test("uiStatus maps player statuses to the three UI states", () => {
   assert.equal(uiStatus("stopped"), "idle");
   assert.equal(uiStatus("finished"), "idle");
   assert.equal(uiStatus("idle"), "idle");
+});
+
+test("the voice list is the 30 official Gemini voices, default Kore", () => {
+  assert.equal(GEMINI_VOICES.length, 30);
+  assert.equal(DEFAULT_VOICE, "Kore");
+  assert.ok(GEMINI_VOICES.some((v) => v.name === "Kore" && v.style === "Firm"));
+  assert.equal(voiceLabel({ name: "Puck", style: "Upbeat" }), "Puck - Upbeat");
+  assert.equal(new Set(GEMINI_VOICES.map((v) => v.name)).size, 30, "no duplicate names");
+});
+
+test("voiceFor returns the saved Gemini voice, else the default", () => {
+  assert.equal(voiceFor({ voiceByLang: { en: "Puck" } }, "en"), "Puck");
+  assert.equal(voiceFor({ voiceByLang: {} }, "th"), "Kore");
+  assert.equal(voiceFor({ voiceByLang: { th: "Samantha" } }, "th"), "Kore", "old Mac voice names are not Gemini voices");
 });

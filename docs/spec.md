@@ -1,39 +1,65 @@
-# Read Aloud: build spec (v1)
+# Read Aloud: build spec (v2, owner decision 22-12-2026)
 
-A Chrome extension that reads the current page aloud with the voices already on the Mac.
-No network, no API key, no dependencies, no build step. Plain ES modules.
+A Chrome extension (MV3) that reads the current page aloud with Google Gemini TTS voices.
+No build step, no dependencies, plain ES modules. Page text is sent to Google to make the speech.
 
 ## Behaviour
-- Toolbar popup: Play, Pause/Resume, Stop, speed slider (0.8 to 2.0), voice dropdown (Thai and English voices only).
+- Toolbar popup: Play, Pause/Resume, Stop, speed slider (0.8 to 2.0), two voice menus (English, Thai).
+  Each menu lists only the 30 official Gemini voices as "Name - Style". Default Kore. Remembered.
+- API key field (password type) with Save and Remove. Status reads "Key saved" or "No key saved".
+  The key lives in `chrome.storage.local` only (never sync, never logged, never shown back), and is sent
+  only to Google, in the `x-goog-api-key` header.
+- The popup says in one line that page text is sent to Google.
 - Play reads the selected text if there is one, otherwise the page's main article text.
-- The sentence being read is highlighted and scrolled into view; the highlight is removed on stop or finish.
-- Long pages read to the end. Stop takes effect within one second.
-- Voice and speed are remembered (`chrome.storage.sync`).
-- Context menu "Read selection aloud".
-- Not in v1: PDFs, images, canvas, cross-origin frames.
+- The sentence being heard is highlighted when its audio starts, and scrolled into view; the highlight is
+  removed on stop or finish.
+- Speed is the audio `playbackRate`. Pause, resume and stop act on the audio at once; stop takes effect
+  within one second and aborts in-flight requests.
+- One sentence is fetched ahead of the one playing. Nothing else is requested.
+- Popup messages: no key ("No Gemini API key..."), bad key (401/403, or 400 naming the key), quota (429),
+  offline (network failure), any other failure (HTTP status).
+- Context menu "Read selection aloud" uses the same settings.
+- Not in v1: PDFs, images, canvas, cross-origin frames, Mac/Chrome voices.
+
+## Gemini request (source: https://aistudio.google.com/docs/speech-generation)
+- `POST https://generativelanguage.googleapis.com/v1beta/interactions`
+- Headers: `Content-Type: application/json`, `x-goog-api-key: <key>`.
+- Body: `{model: "gemini-3.8-flash-tts", input: [{type: "user_input", content: [{type: "text", text}]}],
+  response_format: {type: "audio"}, generation_config: {speech_config: [{voice}]}}`.
+- Response: audio is in `steps[]` with `type: "model_output"`, then `content[]` with `type: "audio"` and `data`
+  (base64). Unary audio is WAV (24 kHz mono 16-bit). Raw `audio/l16` is wrapped in a WAV header.
+- Thai is supported by the model; the language is detected automatically.
 
 ## Contracts (each file has one owner)
-- `src/chunk.js` (owner A): `chunk(text, maxLen = 200) -> [{text, lang}]`. Sentences via `Intl.Segmenter`
-  (Thai works without spaces), no chunk longer than `maxLen`, `lang` is "th" when the chunk contains Thai, else "en".
-- `src/extract.js` (owner A): `extract(root) -> [{text, node}]` readable blocks in page order; skips nav, header,
-  footer, aside, script, style, hidden elements; walks open shadow roots. `root` needs only `tagName`,
-  `childNodes`, `nodeType`, `textContent`, `shadowRoot`, so tests use plain objects.
-- `src/player.js` (owner B): `createPlayer(tts, onState)` with `play(chunks, {voiceByLang, rate})`, `pause()`,
-  `resume()`, `stop()`. `tts` is injected (`speak(text, options)`, `stop()`, `pause()`, `resume()`), so tests use a fake.
-  `onState({status, index, total})`. A stale event from a stopped run must never advance a new run.
-- `manifest.json`, `src/background.js` (owner B): service worker; wires popup and content script to the player.
-- `popup.html`, `src/popup.js`, `src/content.js` (owner C): UI, extraction call, highlighting, messages.
+- `src/chunk.js`: `chunk(text, maxLen = 200) -> [{text, lang}]`. Sentences via `Intl.Segmenter`. Bounds the text per request.
+- `src/extract.js`: `extract(root) -> [{text, node}]` readable blocks in page order.
+- `src/player.js`: `createPlayer(tts, onState)`. `play(chunks, {voiceByLang, rate})`, `pause()`, `resume()`, `stop()`.
+  `tts.speak(text, {item, lang, voice, rate, onEnd, onError})`, `tts.prefetch(text, voice)` (optional, one ahead),
+  `tts.stop()`, `tts.pause()`, `tts.resume()`. A stale event from a stopped run never advances a new run.
+- `src/gemini.js`: `requestSpeech({text, voice, apiKey, signal})` returns `{mime, data}` or throws `SpeechError`;
+  `toPlayableUrl({mime, data})` returns a data URL.
+- `src/voices.js`: `GEMINI_VOICES`, `DEFAULT_VOICE = "Kore"`, `voiceLabel`, `isGeminiVoice`.
+- `src/popup-state.js`: pure popup logic (`normalizeSettings`, `setVoice`, `voiceFor`, `clampRate`, button states).
+- `src/background.js`: service worker. The `tts` adapter fetches (Gemini) and hands audio to the offscreen document.
+- `src/offscreen.html` / `src/offscreen.js`: the only place audio plays. Gets `speak|pause|resume|stop` from
+  background (`target: "offscreen"`), sends back `audio-started|audio-ended|audio-error`.
+- `popup.html`, `src/popup.js`, `src/content.js`: UI, extraction call, highlighting, messages.
 
 ## Messages
-popup -> background: `{type: "play"|"pause"|"resume"|"stop", voiceByLang, rate}`
-background -> content: `{type: "collect"}` -> reply `{selection, blocks: [string]}`
-background -> content: `{type: "highlight", block, text}` / `{type: "clear"}`
-background -> popup: `{type: "state", status, index, total}`
+popup -> background: `{type: "play"|"pause"|"resume"|"stop", voiceByLang, rate}`, `{type: "status"}`
+background -> content: `{type: "collect"}` -> `{selection, blocks: [string]}`; `{type: "highlight", block, text}`; `{type: "clear"}`
+background -> offscreen: `{target: "offscreen", type: "speak", src, rate, play}`, `{type: "pause"|"resume"|"stop"}`
+offscreen -> background: `{type: "audio-started"|"audio-ended"|"audio-error", error?}`
+background -> popup: `{type: "state", status, index, total, error?}`
 
-`src/content.js` is injected with `chrome.scripting.executeScript`; it loads `extract.js` with a dynamic
-`import(chrome.runtime.getURL("src/extract.js"))`, listed under `web_accessible_resources`.
+## Permissions
+`storage`, `activeTab`, `scripting`, `contextMenus`, `offscreen`; host `https://generativelanguage.googleapis.com/*`.
+No `tts`.
 
 ## Proof
-- `node --test` passes: chunking (Thai and English), extraction, player queue and stale events, popup logic.
-- A real Chrome run with the unpacked extension on an English page, a Thai page and a page with a selection.
-  Record which voice spoke and any error. Human check: the owner listens once.
+- `node --test`: chunking, extraction, Gemini request/response/errors/WAV header, player queue and stale events,
+  popup logic, and an end-to-end run of the real background, offscreen, content and popup scripts against a fake
+  chrome, fake fetch and fake audio.
+- Not proven by tests: a real Gemini call (request and response format, audio MIME, key handling), a real
+  offscreen document playing audio, the real highlight timing. Needs a real run with a real key: the owner
+  listens once in English and Thai, and checks a bad key, a 429 and offline messages.

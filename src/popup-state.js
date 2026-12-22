@@ -1,20 +1,20 @@
 // Pure popup logic: no DOM, no chrome.* calls, so node --test can run it.
+import { DEFAULT_VOICE, isGeminiVoice } from "./voices.js";
 
 export const RATE_MIN = 0.8;
 export const RATE_MAX = 2;
 const RATE_DEFAULT = 1;
 
-// Voice language is the BCP 47 prefix ("th-TH" -> "th"). Only Thai and English are offered.
+// Voice language is the BCP 47 prefix ("th-TH" -> "th"). Only Thai and English menus exist.
 const langOf = (voiceLang) => {
   const prefix = String(voiceLang ?? "").slice(0, 2).toLowerCase();
   return prefix === "th" || prefix === "en" ? prefix : null;
 };
 
-export function filterVoices(voices) {
-  return voices.flatMap((v) => {
-    const lang = langOf(v.lang);
-    return lang ? [{ name: v.name, lang }] : [];
-  });
+// The voice to use for a language: the saved Gemini voice, else the default.
+export function voiceFor(settings, lang) {
+  const name = settings.voiceByLang?.[lang];
+  return isGeminiVoice(name) ? name : DEFAULT_VOICE;
 }
 
 export function clampRate(rate) {

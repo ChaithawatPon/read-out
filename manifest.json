@@ -2,8 +2,14 @@
   "manifest_version": 3,
   "name": "Read Aloud",
   "version": "0.1.0",
-  "description": "Read the page or selected text aloud with the voices already on this computer.",
-  "permissions": ["tts", "storage", "activeTab", "scripting", "contextMenus"],
+  "description": "Read the page or selected text aloud with Google Gemini voices.",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting",
+    "contextMenus",
+    "offscreen"
+  ],
   "background": {
     "service_worker": "src/background.js",
     "type": "module"
@@ -13,8 +19,15 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["src/extract.js"],
-      "matches": ["<all_urls>"]
+      "resources": [
+        "src/extract.js"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
     }
+  ],
+  "host_permissions": [
+    "https://generativelanguage.googleapis.com/*"
   ]
 }
