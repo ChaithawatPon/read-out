@@ -28,6 +28,7 @@ function walk(parent, owner, state, out) {
     if (child.nodeType !== 1) continue;
     const tag = (child.tagName ?? "").toUpperCase();
     if (SKIP.has(tag) || hidden(child)) continue;
+    if (tag === "BR") { state.buf += " "; continue; } // a line break is a word gap, not a join
     if (BLOCK.has(tag) || child.shadowRoot) {
       flush(state, out, owner);
       if (child.shadowRoot) {

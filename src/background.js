@@ -2,6 +2,7 @@
 // chrome.tts is used (not speechSynthesis) because service workers have no speechSynthesis.
 import { chunk } from "./chunk.js";
 import { createPlayer } from "./player.js";
+import { normalizeSettings } from "./popup-state.js";
 
 const MENU_ID = "read-selection";
 
@@ -47,7 +48,10 @@ async function startPlayback(tab, { voiceByLang, rate }) {
   player.play(list, { voiceByLang: voiceByLang || {}, rate: clampRate(rate) });
 }
 
+let lastState = { status: "idle", index: 0, total: 0 }; // lets a reopened popup show the current run
+
 function onState(state) {
+  lastState = state;
   chrome.runtime.sendMessage({ type: "state", ...state }).catch(() => {}); // popup may be closed
   chrome.storage.session.get("tabId").then(({ tabId }) => {
     if (tabId == null) return;
@@ -66,13 +70,14 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== MENU_ID || !tab) return;
-  const settings = await chrome.storage.sync.get({ voiceByLang: {}, rate: 1 });
-  await startPlayback(tab, settings);
+  const stored = await chrome.storage.sync.get("settings"); // same key the popup writes
+  await startPlayback(tab, normalizeSettings(stored.settings));
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // Only the extension's own popup may control playback.
   if (sender.id !== chrome.runtime.id || sender.tab) return false;
+  if (message.type === "status") { sendResponse({ type: "state", ...lastState }); return false; }
   (async () => {
     switch (message.type) {
       case "play": {

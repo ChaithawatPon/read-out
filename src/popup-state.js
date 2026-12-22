@@ -63,6 +63,6 @@ export function buttonStates(status) {
 // Player statuses from background: "paused" pauses; stopped/finished/idle/error go idle; anything else is playing.
 export function uiStatus(playerStatus) {
   if (playerStatus === "paused") return "paused";
-  if (["stopped", "finished", "idle", "error"].includes(playerStatus)) return "idle";
+  if (["stopped", "finished", "done", "idle", "error"].includes(playerStatus)) return "idle";
   return "playing";
 }
