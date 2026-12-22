@@ -1,4 +1,4 @@
-// Schedules streamed PCM (headerless 16-bit LE mono, 24 kHz) on a Web Audio context, back to back.
+// Schedules PCM (headerless 16-bit LE mono, 24 kHz) on a Web Audio context, back to back.
 // Pieces of one sentence play in arrival order; onStart(delaySeconds) fires once per sentence,
 // onEnded() once when the sentence's last piece has finished. Pause/resume is the context's suspend/resume.
 export const PCM_RATE = 24000;
@@ -66,15 +66,4 @@ export function createPcmQueue(ctx, { onStart, onEnded }) {
       nextTime = 0;
     },
   };
-}
-
-// runtime.sendMessage JSON-serialises its payload, so PCM pieces cross as base64 text, not Uint8Array.
-export function toBase64(bytes) {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
-}
-
-export function fromBase64(text) {
-  return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 }

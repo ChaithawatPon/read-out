@@ -157,7 +157,7 @@ export function createPanel({ doc = globalThis.document, send = () => {} } = {})
     speed.textContent = speedLabel(rate);
 
     if (status === "error") {
-      text.replaceChildren(el("div", "err", "The voice could not start. Try again, or switch the engine in the toolbar popup."));
+      text.replaceChildren(el("div", "err", "The voice could not start. Try again."));
       paras = [];
       return;
     }

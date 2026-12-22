@@ -1,4 +1,4 @@
-// Queue player. tts is injected: speak(text, {item, voice, rate, engine, onEnd, onError}), prefetch(item, {voice, rate, engine})
+// Queue player. tts is injected: speak(text, {item, voice, rate, onEnd, onError}), prefetch(item, {voice, rate})
 // (optional), stop(), pause(), resume().
 // Every utterance callback carries its run id; anything from an older run is ignored.
 export function createPlayer(tts, onState) {
@@ -7,7 +7,6 @@ export function createPlayer(tts, onState) {
   let index = 0;
   let status = "idle";
   let voice;
-  let engine;
   let rate = 1;
   let busy = false;
   let again = false;
@@ -32,7 +31,6 @@ export function createPlayer(tts, onState) {
           item: chunk,
           voice,
           rate,
-          engine,
           onEnd: () => {
             if (id !== runId || current !== index) return;
             index++;
@@ -44,9 +42,8 @@ export function createPlayer(tts, onState) {
             emit({ error: String(error) });
           },
         });
-        // Offline Kokoro buffers two sentences ahead (free); Gemini keeps one, to limit requests.
-        const ahead = engine === "offline" ? 2 : 1;
-        if (tts.prefetch) for (const next of chunks.slice(index + 1, index + 1 + ahead)) tts.prefetch(next, { voice, rate, engine });
+        // Kokoro runs on this device, so it buffers two sentences ahead.
+        if (tts.prefetch) for (const next of chunks.slice(index + 1, index + 3)) tts.prefetch(next, { voice, rate });
       } catch (error) {
         if (id === runId) { status = "error"; emit({ error: error.message }); }
         break;
@@ -62,7 +59,6 @@ export function createPlayer(tts, onState) {
       chunks = list;
       index = 0;
       voice = options.voice;
-      engine = options.engine;
       rate = options.rate || 1;
       status = "speaking";
       pump(runId);

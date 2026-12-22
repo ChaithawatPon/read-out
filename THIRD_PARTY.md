@@ -26,8 +26,3 @@ Items marked **unverified** were not confirmed from a file in this repo.
   2. Ship without the espeak-ng data and tell users to run `scripts/setup.sh` on their own machine.
   3. Ship a GPL notice and a link to the espeak-ng source next to the bundled files.
 - Until this is settled, do not claim in the release notes that everything is MIT.
-
-## Gemini
-
-The Gemini engine calls the Google Generative Language API. No Google code is bundled.
-Use is governed by Google's API terms, and the key belongs to the user.

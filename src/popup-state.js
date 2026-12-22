@@ -1,6 +1,5 @@
 // Pure popup logic: no DOM, no chrome.* calls, so node --test can run it.
-import { defaultVoice, voicesFor } from "./voices.js";
-import { MESSAGES } from "./gemini.js";
+import { VOICES, DEFAULT_VOICE } from "./voices.js";
 
 export const RATE_MIN = 0.8;
 export const RATE_MAX = 2;
@@ -12,12 +11,12 @@ export function clampRate(rate) {
   return Math.min(RATE_MAX, Math.max(RATE_MIN, n));
 }
 
-export const ENGINES = ["offline", "gemini"];
+// The only engine is the free offline one. Anything else saved (older versions) falls back to it.
+export const ENGINES = ["offline"];
 
-// Settings without an engine (older versions) start on the offline engine.
 export function normalizeSettings(raw) {
   const engine = ENGINES.includes(raw?.engine) ? raw.engine : "offline";
-  const voice = voicesFor(engine).some((v) => v.name === raw?.voice) ? raw.voice : defaultVoice(engine);
+  const voice = VOICES.some((v) => v.name === raw?.voice) ? raw.voice : DEFAULT_VOICE;
   return { engine, voice, rate: clampRate(raw?.rate) };
 }
 
@@ -25,15 +24,8 @@ export function setVoice(settings, name) {
   return { ...settings, voice: name };
 }
 
-// Switching engine picks that engine's default voice (the two menus do not share names).
-export function setEngine(settings, engine) {
-  return { ...settings, engine, voice: defaultVoice(engine) };
-}
-
-// Which path speaks a sentence: Gemini for everything when chosen; offline Kokoro, except Thai
-// (Kokoro cannot speak Thai, so the system Thai voice does).
-export function speechRoute(engine, item) {
-  if (engine === "gemini") return "gemini";
+// Kokoro cannot speak Thai, so the system Thai voice does.
+export function speechRoute(item) {
   return item?.lang === "th" ? "thai" : "kokoro";
 }
 
@@ -66,18 +58,4 @@ export function progressText(msg, status) {
   const where = `${status === "paused" ? "Paused" : "Reading"} ${msg.index + 1} of ${msg.total}`;
   if (msg.ttfaMs == null) return status === "paused" ? where : GENERATING;
   return `${where} · first audio ${msg.ttfaMs} ms`;
-}
-
-// A playback error that means the saved key was rejected: the popup shows the key form again.
-export const isBadKeyError = (message) => message === MESSAGES.badKey;
-
-// With a key saved the form hides and only "Change key" shows; Change key reveals the form (Remove included).
-export function keyPanel({ saved, editing }) {
-  const showForm = !saved || editing;
-  return {
-    formHidden: !showForm,
-    changeHidden: showForm,
-    statusText: saved ? "Key saved" : "No key saved",
-    removeDisabled: !saved,
-  };
 }

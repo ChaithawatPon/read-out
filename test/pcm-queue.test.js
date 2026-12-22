@@ -118,14 +118,6 @@ test("rate shortens the scheduled length of each piece and sets playbackRate", (
   assert.ok(Math.abs(ctx.sources[1].started - 0.05) < 1e-9);
 });
 
-import { toBase64, fromBase64 } from "../src/pcm-queue.js";
-
-test("base64 round-trips PCM bytes, including large pieces", () => {
-  const big = Uint8Array.from({ length: 70000 }, (_, i) => i % 256);
-  assert.deepEqual(fromBase64(toBase64(big)), big);
-  assert.deepEqual(fromBase64(toBase64(new Uint8Array([0, 255, 1, 128]))), new Uint8Array([0, 255, 1, 128]));
-});
-
 test("progress(): audio clock runs from the sentence start, holds while suspended, duration known at end", () => {
   const ctx = fakeCtx();
   const q = createPcmQueue(ctx, { onStart() {}, onEnded() {} });

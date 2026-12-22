@@ -1,25 +1,19 @@
 // Service worker: wires popup, context menu and content script to the player.
-// Speech: offline Kokoro (offscreen document synthesises it), Gemini TTS (fetched here, played by the
-// offscreen document; service workers cannot play audio), and chrome.tts for Thai in offline mode.
+// Speech: offline Kokoro (offscreen document synthesises and plays it), and chrome.tts for Thai.
 import { chunk } from "./chunk.js";
 import { createPlayer } from "./player.js";
-import { toBase64 } from "./pcm-queue.js";
 import { normalizeSettings, speechRoute, clampRate } from "./popup-state.js";
 import { splitWords, wordTimeline, wordIndexAt, wordIndexAtChar } from "./word-timing.js";
 import { isAllowed } from "./panel-guard.js";
 import { speakThai } from "./thai-tts.js";
-import { requestSpeech, streamSpeech, toPlayableUrl, SpeechError, MESSAGES } from "./gemini.js";
 
 const MENU_ID = "read-selection";
-const KEY_NAME = "geminiApiKey"; // chrome.storage.local only: never synced
 const OFFSCREEN_URL = "src/offscreen.html";
 
 let current = null; // {id, item, onEnd, onError}: the sentence being fetched or played
 let paused = false;
 let seq = 0;
 let creatingOffscreen = null;
-const controllers = new Set(); // in-flight Gemini requests; stop aborts them
-const prefetched = new Map(); // "voice\ntext" -> open stream of the next sentence (at most one ahead)
 let playStart = 0; // when Play was pressed; time-to-first-audio is measured from here
 let firstAudioMs = null;
 let readingTabId = null; // the tab being read; the panel may drive only this tab
@@ -30,24 +24,6 @@ let clock = null; // {item, duration, rate, charIndex}: the word clock for the s
 let wordItem = null; // the item whose word is highlighted now
 let wordIdx = -1;
 let wall = null; // Thai: chrome.tts has no audio clock, so a wall clock stands in until its word events arrive
-const keyOf = (text, voice) => `${voice}\n${text}`;
-
-async function getApiKey() {
-  return (await chrome.storage.local.get(KEY_NAME))[KEY_NAME] || "";
-}
-
-function fetchSpeech(text, voice) {
-  const ctl = new AbortController();
-  controllers.add(ctl);
-  return getApiKey()
-    .then((apiKey) => {
-      if (!apiKey) throw new SpeechError("noKey", MESSAGES.noKey);
-      return requestSpeech({ text, voice, apiKey, signal: ctl.signal });
-    })
-    .then(toPlayableUrl)
-    .finally(() => controllers.delete(ctl));
-}
-
 async function ensureOffscreen() {
   if (await chrome.offscreen.hasDocument()) return;
   creatingOffscreen ??= chrome.offscreen
@@ -80,24 +56,6 @@ async function clearHighlight() {
   if (tabId != null) sendToContent(tabId, { type: "clear" });
 }
 
-// One sentence's stream: audio pieces go to `sink` once attached, else wait in `parts` (prefetch).
-function openStream(text, voice) {
-  const ctl = new AbortController();
-  controllers.add(ctl);
-  const s = { parts: [], sink: null, done: null };
-  s.attach = (fn) => { for (const p of s.parts) fn(p); s.parts = []; s.sink = fn; };
-  s.done = getApiKey()
-    .then((apiKey) => {
-      if (!apiKey) throw new SpeechError("noKey", MESSAGES.noKey);
-      return streamSpeech({
-        text, voice, apiKey, signal: ctl.signal,
-        onAudio: (bytes) => (s.sink ? s.sink(bytes) : s.parts.push(bytes)),
-      });
-    })
-    .finally(() => controllers.delete(ctl));
-  return s;
-}
-
 // Serial outbox for audio pieces, so they reach the offscreen document in order.
 let outbox = Promise.resolve();
 const post = (msg) => { outbox = outbox.then(() => toOffscreen(msg, { create: true })); return outbox; };
@@ -122,7 +80,6 @@ function speakThaiSentence(text, { item, rate, onEnd, onError }) {
   });
 }
 
-// Streaming first. A stream error that is not a key, quota or abort problem falls back to the whole file.
 const tts = {
   speak(text, opts) {
     audioOn = false;
@@ -130,21 +87,15 @@ const tts = {
     wordIdx = -1;
     currentRate = opts.rate;
     pushPanel(lastState);
-    const route = speechRoute(opts.engine, opts.item);
-    if (route === "kokoro") return speakKokoro(text, opts);
-    if (route === "thai") return speakThaiSentence(text, opts);
-    return speakGemini(text, opts);
+    if (speechRoute(opts.item) === "kokoro") return speakKokoro(text, opts);
+    return speakThaiSentence(text, opts);
   },
-  prefetch(item, { voice, rate, engine }) {
-    if (speechRoute(engine, item) === "kokoro") post({ type: "kokoro-prefetch", text: item.text, voice, speed: rate });
-    else if (engine === "gemini") prefetchGemini(item.text, voice);
+  prefetch(item, { voice, rate }) {
+    if (speechRoute(item) === "kokoro") post({ type: "kokoro-prefetch", text: item.text, voice, speed: rate });
   },
   stop() {
     current = null;
     paused = false;
-    prefetched.clear();
-    for (const ctl of controllers) ctl.abort();
-    controllers.clear();
     chrome.tts.stop();
     stopWall();
     clock = null;
@@ -153,51 +104,6 @@ const tts = {
   pause() { paused = true; chrome.tts.pause(); holdWall(true); toOffscreen({ type: "pause" }); },
   resume() { paused = false; chrome.tts.resume(); holdWall(false); toOffscreen({ type: "resume" }); },
 };
-
-function speakGemini(text, { item, voice, rate, onEnd, onError }) {
-  const id = ++seq;
-  current = { id, item, onEnd, onError };
-  const key = keyOf(text, voice);
-  const s = prefetched.get(key) ?? openStream(text, voice);
-  prefetched.delete(key);
-  const live = () => current?.id === id;
-  // Everything for this sentence goes through the outbox in order: begin, then the pieces, then the end.
-  const begun = post({ type: "pcm-begin", rate, play: !paused });
-  begun.then(() => {
-    if (live()) s.attach((bytes) => post({ type: "pcm", data: toBase64(bytes) }));
-  });
-  s.done.then(
-    () => begun.then(() => { if (live()) post({ type: "pcm-end" }); }),
-    async (err) => {
-      await begun;
-      if (!live() || err?.name === "AbortError") return;
-      if (["noKey", "badKey", "quota"].includes(err?.code)) {
-        current = null;
-        onError(err.message);
-        return;
-      }
-      // Stream failed: drop what was streamed for this sentence and play the whole file instead.
-      try {
-        await post({ type: "pcm-cancel" });
-        const src = await fetchSpeech(text, voice);
-        if (!live()) return;
-        await post({ type: "speak", src, rate, play: !paused });
-      } catch (fallbackErr) {
-        if (!live() || fallbackErr?.name === "AbortError") return;
-        current = null;
-        onError(fallbackErr instanceof SpeechError ? fallbackErr.message : String(fallbackErr?.message || fallbackErr));
-      }
-    },
-  );
-}
-
-function prefetchGemini(text, voice) {
-  const key = keyOf(text, voice);
-  if (prefetched.has(key)) return;
-  const s = openStream(text, voice);
-  s.done.catch(() => {}); // a failed prefetch is reported when its sentence is spoken
-  prefetched.set(key, s);
-}
 
 // Audio events from the offscreen document.
 function audioStarted() {
@@ -288,7 +194,6 @@ let lastState = { status: "idle", index: 0, total: 0 }; // lets a reopened popup
 
 async function startPlayback(tab, message) {
   const settings = normalizeSettings(message);
-  if (settings.engine === "gemini" && !(await getApiKey())) throw new Error(MESSAGES.noKey);
   await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["src/content.js"] });
   const { selection, blocks } = await chrome.tabs.sendMessage(tab.id, { type: "collect" });
   const texts = selection && selection.trim() ? [selection] : blocks;
@@ -310,6 +215,7 @@ function onState(state) {
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({ id: MENU_ID, title: "Read selection aloud", contexts: ["selection"] });
+  chrome.storage.local.remove("geminiApiKey"); // the Gemini engine is gone; drop its stored key
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
