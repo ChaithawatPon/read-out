@@ -28,7 +28,7 @@ async function ensureOffscreen() {
   if (await chrome.offscreen.hasDocument()) return;
   // WORKERS keeps the document open: AUDIO_PLAYBACK alone closes it after 30 s of silence, which unloads the model.
   creatingOffscreen ??= chrome.offscreen
-    .createDocument({ url: OFFSCREEN_URL, reasons: ["AUDIO_PLAYBACK", "WORKERS"], justification: "Play the speech for Read Aloud" })
+    .createDocument({ url: OFFSCREEN_URL, reasons: ["AUDIO_PLAYBACK", "WORKERS"], justification: "Play the speech for read-out" })
     .finally(() => { creatingOffscreen = null; });
   await creatingOffscreen;
 }

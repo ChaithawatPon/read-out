@@ -1,4 +1,4 @@
-# Read Aloud: build spec (v3, offline only)
+# read-out: build spec (v3, offline only)
 
 A Chrome extension (MV3) that reads the current page or the selected text aloud with Kokoro-82M, on this device.
 No build step, no network, no API key. Plain ES modules. The Gemini engine was removed on the owner's order.

@@ -109,11 +109,11 @@ export function createPanel({ doc = globalThis.document, send = () => {} } = {})
   const root = el("section");
   root.className = "panel";
   root.setAttribute("role", "dialog");
-  root.setAttribute("aria-label", "Read Aloud");
+  root.setAttribute("aria-label", "read-out");
   const head = el("header");
   const logo = el("span", "ic logo");
   logo.innerHTML = ICON.logo;
-  head.append(logo, el("b", "", "Read Aloud"));
+  head.append(logo, el("b", "", "read-out"));
   const sub = el("span", "sub");
   sub.setAttribute("aria-live", "polite");
   const close = el("button", "x");

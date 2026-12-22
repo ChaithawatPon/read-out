@@ -1,4 +1,4 @@
-# Read Aloud
+# read-out
 
 A Chrome extension (Manifest V3) that reads the current page, or the text you select, aloud.
 It is free and works offline: Kokoro-82M runs inside the browser (WebAssembly). No key, no account,
@@ -33,7 +33,7 @@ for the setup download (about 400 MB of model files, measured on disk).
 4. Turn on **Developer mode** (top right).
 5. Click **Load unpacked** (top left).
 6. Choose the `read-out` folder.
-7. Click the puzzle icon in the toolbar, then the pin next to **Read Aloud**.
+7. Click the puzzle icon in the toolbar, then the pin next to **read-out**.
 8. Open or refresh a page, click the purple speech bubble, choose a **Voice** and press **Play**.
    The first load takes a while.
 

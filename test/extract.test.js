@@ -97,7 +97,7 @@ test("skipped element inside a shadow root is skipped", () => {
 });
 
 test("the reading panel is never collected: its host element is skipped even with a shadow root", () => {
-  const panel = { nodeType: 1, tagName: "READ-ALOUD-PANEL", childNodes: [], shadowRoot: { childNodes: [{ nodeType: 3, textContent: "Read Aloud Reading 1 of 2" }] } };
+  const panel = { nodeType: 1, tagName: "READ-ALOUD-PANEL", childNodes: [], shadowRoot: { childNodes: [{ nodeType: 3, textContent: "read-out Reading 1 of 2" }] } };
   const page = { nodeType: 1, tagName: "BODY", childNodes: [{ nodeType: 1, tagName: "P", childNodes: [{ nodeType: 3, textContent: "Real text." }] }, panel] };
   assert.deepEqual(extract(page).map((b) => b.text), ["Real text."]);
 });
