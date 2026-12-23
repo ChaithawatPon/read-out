@@ -35,11 +35,10 @@ for the setup download (about 400 MB of model files, measured on disk).
 5. Click **Load unpacked** (top left).
 6. Choose the `read-out` folder.
 7. Click the puzzle icon in the toolbar, then the pin next to **read-out**.
-8. Open or refresh a page, click the purple speech bubble, choose a **Voice** and press **Play**.
-   The first load takes a while.
+8. Open or refresh a page and click the purple speech bubble. Reading starts at once; the first load takes a while.
 
-Play reads the selection if there is one, otherwise the page's main article text. You can also select text,
-right-click and choose **Read selection aloud**.
+One click reads the text you highlighted. With nothing highlighted, it reads the page's main article text.
+Pause, stop and change speed in the panel on the page. To change the voice, right-click the speech bubble.
 
 `vendor/` and `models/` are generated and git-ignored. Run `scripts/setup.sh` again after a fresh clone.
 Without them, the extension does not speak English.
@@ -65,7 +64,7 @@ An older version's Gemini key, if one was saved, is removed when the extension u
 npm test    # runs node --test over test/
 ```
 
-Layout: `src/` (background service worker, popup, offscreen audio player, Kokoro engine),
+Layout: `src/` (background service worker, reading panel, offscreen audio player, Kokoro engine),
 `test/`, `docs/spec.md` (the build spec), `mockup/` (the reading panel design mockup and its decision note).
 
 ## Licence

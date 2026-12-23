@@ -18,7 +18,7 @@ function tick() {
   }
 }
 
-// Created on first streamed sentence (needs a user-gesture-started page; the popup click provides it).
+// Created on first streamed sentence (an AUDIO_PLAYBACK offscreen document may play without a click).
 let ctx = null;
 let queue = null;
 function getQueue() {
@@ -51,16 +51,6 @@ async function loadKokoro() {
 const synth = createSynth({ load: loadKokoro, onLoading: () => notify("audio-loading") });
 let kokoroRun = 0; // stop bumps this; a sentence that finishes after a stop is dropped
 
-// Loads the model and runs one throwaway sentence so the first Play is fast; the popup hears the result.
-async function warmVoice(voice) {
-  try {
-    await synth.take("Ready.", voice, 1);
-    chrome.runtime.sendMessage({ type: "voice", state: "ready" }).catch(() => {});
-  } catch (e) {
-    chrome.runtime.sendMessage({ type: "voice", state: "error", error: e?.message || String(e) }).catch(() => {});
-  }
-}
-
 async function speakKokoro({ text, voice, speed, play }) {
   const run = ++kokoroRun;
   const q = getQueue();
@@ -81,7 +71,6 @@ chrome.runtime.onMessage.addListener((msg) => {
   switch (msg.type) {
     case "kokoro-speak": speakKokoro(msg); break;
     case "kokoro-prefetch": synth.prefetch(msg.text, msg.voice, msg.speed); break;
-    case "kokoro-warm": warmVoice(msg.voice); break;
     case "pause": ctx?.suspend(); break;
     case "resume": ctx?.resume(); break;
     case "stop":

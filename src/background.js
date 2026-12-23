@@ -1,21 +1,21 @@
-// Service worker: wires popup, context menu and content script to the player.
+// Service worker: wires the toolbar icon, context menus and content script to the player.
 // Speech: offline Kokoro (offscreen document synthesises and plays it), and chrome.tts for Thai.
 import { chunk } from "./chunk.js";
 import { createPlayer } from "./player.js";
-import { normalizeSettings, speechRoute, clampRate } from "./popup-state.js";
+import { normalizeSettings, speechRoute, clampRate } from "./settings.js";
+import { VOICES } from "./voices.js";
 import { splitWords, wordTimeline, wordIndexAt, wordIndexAtChar } from "./word-timing.js";
 import { isAllowed } from "./panel-guard.js";
 import { speakThai } from "./thai-tts.js";
 
 const MENU_ID = "read-selection";
+const VOICE_MENU = "voice:";
 const OFFSCREEN_URL = "src/offscreen.html";
 
 let current = null; // {id, item, onEnd, onError}: the sentence being fetched or played
 let paused = false;
 let seq = 0;
 let creatingOffscreen = null;
-let playStart = 0; // when Play was pressed; time-to-first-audio is measured from here
-let firstAudioMs = null;
 let readingTabId = null; // the tab being read; the panel may drive only this tab
 let currentRate = 1;
 let audioOn = false; // audio has started for the current sentence (the panel says "Loading voice" until then)
@@ -110,10 +110,6 @@ const tts = {
 function audioStarted() {
   audioOn = true;
   pushPanel(lastState);
-  if (firstAudioMs === null && playStart) {
-    firstAudioMs = Date.now() - playStart;
-    onState({ ...lastState, loading: false }); // popup shows the measured number
-  }
   return highlightCurrent();
 }
 
@@ -191,63 +187,76 @@ function onAudioEvent(msg) {
 
 const player = createPlayer(tts, onState);
 
-let lastState = { status: "idle", index: 0, total: 0 }; // lets a reopened popup show the current run
+let lastState = { status: "idle", index: 0, total: 0 }; // repainted on every word and audio event
 
-async function startPlayback(tab, message) {
-  const settings = normalizeSettings(message);
-  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["src/content.js"] });
-  const { selection, blocks } = await chrome.tabs.sendMessage(tab.id, { type: "collect" });
-  const texts = selection && selection.trim() ? [selection] : blocks;
-  const list = texts.flatMap((text, block) => chunk(text).map((c) => ({ ...c, block })));
-  await chrome.storage.session.set({ tabId: tab.id });
-  playStart = Date.now();
-  firstAudioMs = null;
-  readingTabId = tab.id;
-  panelChunks = list.map((c) => c.text);
-  player.play(list, { voice: settings.voice, rate: settings.rate, engine: settings.engine });
+const loadSettings = async () => normalizeSettings((await chrome.storage.sync.get("settings")).settings);
+const saveSettings = async (change) => chrome.storage.sync.set({ settings: { ...(await loadSettings()), ...change } });
+
+// Reads the tab's selection, or the whole article when nothing is selected. A new start replaces the current run.
+async function startPlayback(tab) {
+  player.stop();
+  await clearHighlight(); // before collect: a late "clear" would wipe the new run's highlight targets
+  await chrome.action.setBadgeText({ text: "", tabId: tab.id });
+  try {
+    const settings = await loadSettings();
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["src/content.js"] });
+    const { selection, blocks } = await chrome.tabs.sendMessage(tab.id, { type: "collect" });
+    const texts = selection && selection.trim() ? [selection] : blocks;
+    const list = texts.flatMap((text, block) => chunk(text).map((c) => ({ ...c, block })));
+    await chrome.storage.session.set({ tabId: tab.id });
+    readingTabId = tab.id;
+    panelChunks = list.map((c) => c.text);
+    player.play(list, { voice: settings.voice, rate: settings.rate });
+  } catch (error) {
+    // No page to draw on (chrome://, the Web Store), so the icon carries the reason.
+    await chrome.action.setBadgeText({ text: "!", tabId: tab.id });
+    await chrome.action.setTitle({ title: `read-out cannot read this page: ${error.message || error}`, tabId: tab.id });
+  }
 }
 
 function onState(state) {
-  lastState = { ...state, ttfaMs: firstAudioMs };
-  chrome.runtime.sendMessage({ type: "state", ...lastState }).catch(() => {}); // popup may be closed
+  lastState = state;
   if (state.status === "idle" || state.status === "done" || state.status === "error") clearHighlight();
   pushPanel(lastState);
 }
 
-chrome.runtime.onInstalled.addListener(() => {
+async function createMenus() {
+  const { voice } = await loadSettings();
+  await chrome.contextMenus.removeAll();
   chrome.contextMenus.create({ id: MENU_ID, title: "Read selection aloud", contexts: ["selection"] });
+  // Right-click on the icon. Chrome allows six such items.
+  for (const v of VOICES) {
+    chrome.contextMenus.create({ id: VOICE_MENU + v.name, title: v.label, type: "radio", checked: v.name === voice, contexts: ["action"] });
+  }
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  createMenus();
   chrome.storage.local.remove("geminiApiKey"); // the Gemini engine is gone; drop its stored key
 });
 
+chrome.action.onClicked.addListener(startPlayback);
+
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId !== MENU_ID || !tab) return;
-  const stored = await chrome.storage.sync.get("settings"); // same key the popup writes
-  await startPlayback(tab, stored.settings);
+  const id = String(info.menuItemId);
+  if (id.startsWith(VOICE_MENU)) await saveSettings({ voice: id.slice(VOICE_MENU.length) });
+  else if (id === MENU_ID && tab) await startPlayback(tab);
 });
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  // Only the extension's own pages (popup, offscreen document) may talk here.
+chrome.runtime.onMessage.addListener((message, sender) => {
+  // Only the offscreen document (audio events) and the reading panel may talk here.
   if (sender.id !== chrome.runtime.id || !isAllowed(message, sender, readingTabId)) return false;
   if (String(message.type).startsWith("audio-")) { onAudioEvent(message); return false; }
-  if (message.type === "status") { sendResponse({ type: "state", ...lastState }); return false; }
-  (async () => {
-    switch (message.type) {
-      case "play": {
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (tab) await startPlayback(tab, message);
-        break;
-      }
-      case "pause": player.pause(); break;
-      case "resume": player.resume(); break;
-      case "stop": player.stop(); break;
-      case "speed":
-        currentRate = clampRate(message.rate);
-        player.setRate(currentRate);
-        pushPanel(lastState);
-        break;
-      case "warm": await toOffscreen({ type: "kokoro-warm", voice: message.voice }, { create: true }); break;
-    }
-    sendResponse({ ok: true });
-  })().catch((error) => sendResponse({ ok: false, error: error.message || String(error) }));
-  return true; // async reply
+  switch (message.type) {
+    case "pause": player.pause(); break;
+    case "resume": player.resume(); break;
+    case "stop": player.stop(); break;
+    case "speed":
+      currentRate = clampRate(message.rate);
+      player.setRate(currentRate);
+      pushPanel(lastState);
+      saveSettings({ rate: currentRate });
+      break;
+  }
+  return false;
 });
