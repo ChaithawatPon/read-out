@@ -17,7 +17,7 @@ test("the panel cannot start speech, read collection or other tabs", () => {
   assert.equal(isAllowed({ type: "pause" }, panelSender(8), 7), false, "another tab");
 });
 
-test("the popup and offscreen (no tab) keep their full set of messages", () => {
-  assert.equal(isAllowed({ type: "play" }, { id: "ext" }, null), true);
-  assert.equal(isAllowed({ type: "warm" }, { id: "ext" }, null), true);
+test("the offscreen document (no tab) keeps its full set of messages", () => {
+  assert.equal(isAllowed({ type: "audio-ended" }, { id: "ext" }, null), true);
+  assert.equal(isAllowed({ type: "audio-started" }, { id: "ext" }, null), true);
 });

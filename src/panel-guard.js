@@ -3,6 +3,6 @@
 export const PANEL_ACTIONS = new Set(["pause", "resume", "stop", "speed"]);
 
 export function isAllowed(message, sender, readingTabId) {
-  if (!sender?.tab) return true; // the popup and the offscreen document
+  if (!sender?.tab) return true; // the offscreen document
   return PANEL_ACTIONS.has(message?.type) && sender.tab.id === readingTabId;
 }
