@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "read-out",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Read the page or selected text aloud with free offline voices (Kokoro). Nothing leaves your computer.",
   "permissions": [
     "storage",

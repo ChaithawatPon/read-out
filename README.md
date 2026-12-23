@@ -14,7 +14,8 @@ and a right-click "Read selection aloud" menu item. Thai pages are read with the
 You need Node.js with npm, Chrome (or a Chromium browser with extension support), and internet access once
 for the setup download (about 400 MB of model files, measured on disk).
 
-1. Get the code:
+1. Get the code (or download and unzip `read-out-v*.zip` from the
+   [latest release](https://github.com/ChaithawatPon/read-out/releases/latest) and skip the two commands below):
 
    ```sh
    git clone https://github.com/ChaithawatPon/read-out
